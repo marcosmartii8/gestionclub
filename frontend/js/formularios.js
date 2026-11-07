@@ -466,12 +466,225 @@ async function abrirJustificanteSeguro(categoria, gastoId) {
                 dataTable.appendChild(row);
             }
         }
+        function mostrarRevisionLiquidacion(formData, year, month) {
+    return new Promise((resolve) => {
+        const modal = document.createElement('div');
 
+        modal.style.cssText = `
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.55);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 10000;
+            padding: 15px;
+        `;
+
+        modal.innerHTML = `
+            <div style="
+                background: white;
+                padding: 25px;
+                border-radius: 12px;
+                width: 100%;
+                max-width: 600px;
+                max-height: 85vh;
+                overflow-y: auto;
+                color: #222;
+            ">
+                <h2>Revisión de la liquidación</h2>
+
+                <p>Comprueba los datos antes de marcar
+                la liquidación como completada.</p>
+
+                <div id="resumen-revision-liquidacion"></div>
+
+                <div style="
+                    display: flex;
+                    gap: 10px;
+                    justify-content: flex-end;
+                    margin-top: 20px;
+                    flex-wrap: wrap;
+                ">
+                    <button type="button" id="cancelar-revision">
+                        Volver y corregir
+                    </button>
+
+                    <button type="button" id="confirmar-revision">
+                        Confirmar y completar
+                    </button>
+                </div>
+            </div>
+        `;
+
+        document.body.appendChild(modal);
+        const desplazamientos = Array.isArray(formData.matches)
+    ? formData.matches
+    : (formData.desplazamientos || []);
+
+const asistencia = formData.asistencia ?? formData.trainingAttendance ?? 0;
+const semanas = formData.semanas ?? formData.weeksInMonth ?? 0;
+
+const nombreMes = new Date(2000, Number(month) - 1, 1)
+    .toLocaleString('es-ES', { month: 'long' });
+
+const resumen = modal.querySelector('#resumen-revision-liquidacion');
+
+const crearDato = (etiqueta, valor) => {
+    const parrafo = document.createElement('p');
+    const titulo = document.createElement('strong');
+
+    titulo.textContent = `${etiqueta}: `;
+    parrafo.appendChild(titulo);
+    parrafo.appendChild(document.createTextNode(String(valor ?? '')));
+    return parrafo;
+};
+
+const tituloPeriodo = document.createElement('h3');
+tituloPeriodo.textContent = `${nombreMes} de ${year}`;
+resumen.appendChild(tituloPeriodo);
+
+resumen.appendChild(crearDato('Asistencias', asistencia));
+resumen.appendChild(crearDato('Semanas', semanas));
+
+const tituloDesplazamientos = document.createElement('h3');
+tituloDesplazamientos.textContent = 'Desplazamientos';
+resumen.appendChild(tituloDesplazamientos);
+
+if (desplazamientos.length === 0) {
+    resumen.appendChild(crearDato('Estado', 'Sin desplazamientos'));
+} else {
+    desplazamientos.forEach((desp, index) => {
+        const bloque = document.createElement('div');
+        bloque.style.cssText =
+            'padding:10px;margin-bottom:10px;border:1px solid #ddd;border-radius:8px;';
+
+        bloque.appendChild(crearDato('Desplazamiento', index + 1));
+        bloque.appendChild(crearDato('Fecha', desp.date));
+        bloque.appendChild(crearDato('Localidad', desp.locality));
+        bloque.appendChild(crearDato('Lugar', desp.place));
+        bloque.appendChild(crearDato('Kilómetros', `${desp.km ?? 0} km`));
+
+        resumen.appendChild(bloque);
+    });
+}
+const gastosTransporte = formData.gastosTransporte
+    || formData.transportExpenses || [];
+
+const gastosDietas = formData.gastosDietas
+    || formData.dietExpenses || [];
+
+function mostrarGastos(titulo, gastos) {
+    const encabezado = document.createElement('h3');
+    encabezado.textContent = titulo;
+    resumen.appendChild(encabezado);
+
+    if (!Array.isArray(gastos) || gastos.length === 0) {
+        resumen.appendChild(crearDato('Estado', 'Sin gastos'));
+        return 0;
+    }
+
+    let total = 0;
+
+    gastos.forEach((gasto, index) => {
+        const importe = Number(gasto.amount) || 0;
+        total += importe;
+
+        const bloque = document.createElement('div');
+        bloque.style.cssText =
+            'padding:10px;margin-bottom:10px;border:1px solid #ddd;border-radius:8px;';
+
+        bloque.appendChild(crearDato('Gasto', index + 1));
+        bloque.appendChild(crearDato('Fecha', gasto.date));
+        bloque.appendChild(crearDato('Concepto', gasto.concept));
+        bloque.appendChild(crearDato('Importe', `${importe.toFixed(2)} €`));
+
+        if (gasto.fileUrl && gasto.id) {
+            const enlace = document.createElement('button');
+            enlace.type = 'button';
+            enlace.textContent = 'Ver justificante';
+            enlace.style.cssText =
+                'cursor:pointer;color:#00695c;background:none;border:none;text-decoration:underline;padding:4px 0;';
+
+            enlace.addEventListener('click', () => {
+                abrirJustificanteSeguro(
+                    titulo === 'Gastos de transporte' ? 'transporte' : 'dietas',
+                    gasto.id
+                );
+            });
+
+            bloque.appendChild(enlace);
+        } else {
+            bloque.appendChild(crearDato('Justificante', 'No adjuntado'));
+        }
+
+        resumen.appendChild(bloque);
+    });
+
+    resumen.appendChild(crearDato(
+        `Total ${titulo.toLowerCase()}`,
+        `${total.toFixed(2)} €`
+    ));
+
+    return total;
+}
+
+const totalTransporte = mostrarGastos(
+    'Gastos de transporte',
+    gastosTransporte
+);
+
+const totalDietas = mostrarGastos(
+    'Gastos en dietas',
+    gastosDietas
+);
+
+const totalGeneral = document.createElement('h3');
+totalGeneral.textContent =
+    `Total de gastos: ${(totalTransporte + totalDietas).toFixed(2)} €`;
+
+resumen.appendChild(totalGeneral);
+        const finalizar = (confirmado) => {
+            modal.remove();
+            resolve(confirmado);
+        };
+
+        modal.querySelector('#cancelar-revision').onclick =
+            () => finalizar(false);
+
+        modal.querySelector('#confirmar-revision').onclick =
+            () => finalizar(true);
+    });
+}
         async function markFormAsCompleted(year, month) {
-            const confirmed = confirm('¿Quieres marcar este formulario como completado?');
-            if (!confirmed) {
-                return;
-            }
+            const responseDatos = await fetch(`/api/formularios/${username}`, {
+    headers: getAuthHeaders()
+});
+
+if (!responseDatos.ok) {
+    if (handleAuthFailure(responseDatos)) return;
+    alert('No se pudieron cargar los datos de la liquidación.');
+    return;
+}
+
+const formularios = await responseDatos.json();
+
+const formData = Array.isArray(formularios)
+    ? formularios.find(f =>
+        Number(f.year) === Number(year) &&
+        Number(f.month) === Number(month)
+    )
+    : null;
+
+if (!formData) {
+    alert('No se ha encontrado la liquidación seleccionada.');
+    return;
+}
+            const confirmed = await mostrarRevisionLiquidacion(formData, year, month);
+
+if (!confirmed) {
+    return;
+}
 
             try {
                 const response = await fetch(`/api/formularios/${username}/${year}/${month}/completar`, {
