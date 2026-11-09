@@ -3137,7 +3137,7 @@ app.post('/api/formularios', requireAuthenticated, async (req, res) => {
 
     const { data: existingForm, error: existingFormError } = await supabase
       .from('formularios')
-      .select('completado, completado_at, completado_by')
+      .select('id, asistencia, semanas, residence_address, residence_km, completado, completado_at, completado_by')
       .eq('username', username)
       .eq('year', parsedYear)
       .eq('month', parsedMonth)
@@ -3146,8 +3146,66 @@ app.post('/api/formularios', requireAuthenticated, async (req, res) => {
     if (existingFormError) {
       throw existingFormError;
     }
+    // Historial de correcciones: recuperar desplazamientos anteriores
+let desplazamientosAnteriores = [];
+
+if (existingForm?.id) {
+  const { data, error } = await supabase
+    .from('desplazamientos')
+    .select('fecha, localidad, lugar, km')
+    .eq('formulario_id', existingForm.id);
+
+  if (error) {
+    throw error;
+  }
+
+  desplazamientosAnteriores = data || [];
+}
+// Historial de correcciones: recuperar gastos de transporte anteriores
+let gastosTransporteAnteriores = [];
+
+if (existingForm?.id) {
+  const { data, error } = await supabase
+    .from('gastos_transporte')
+    .select('fecha, concepto, importe, archivo')
+    .eq('formulario_id', existingForm.id);
+
+  if (error) {
+    throw error;
+  }
+
+  gastosTransporteAnteriores = data || [];
+}
+// Historial de correcciones: recuperar gastos de dietas anteriores
+let gastosDietasAnteriores = [];
+
+if (existingForm?.id) {
+  const { data, error } = await supabase
+    .from('gastos_dietas')
+    .select('fecha, concepto, importe, archivo')
+    .eq('formulario_id', existingForm.id);
+
+  if (error) {
+    throw error;
+  }
+
+  gastosDietasAnteriores = data || [];
+}
 
     const completionRequested = typeof completado === 'boolean';
+    // Historial de correcciones: conservar el estado anterior
+const datosAnteriores = existingForm
+  ? {
+      asistencia: existingForm.asistencia,
+      semanas: existingForm.semanas,
+      residence_address: existingForm.residence_address,
+      residence_km: existingForm.residence_km,
+      completado: existingForm.completado,
+      desplazamientos: desplazamientosAnteriores,
+      gastos_transporte: gastosTransporteAnteriores,
+      gastos_dietas: gastosDietasAnteriores
+    }
+  : null;
     const completedValue = completionRequested
       ? completado
       : (existingForm?.completado === true);
@@ -3349,7 +3407,87 @@ app.post('/api/formularios', requireAuthenticated, async (req, res) => {
         console.error('Error eliminando justificantes antiguos:', deleteFilesError);
       }
     }
+    // Historial de correcciones: preparar el estado nuevo
+const datosNuevos = {
+  asistencia: data.asistencia,
+  semanas: data.semanas,
+  residence_address: data.residence_address,
+  residence_km: data.residence_km,
+  completado: data.completado,
 
+  desplazamientos: desplazamientosRows.map(({ fecha, localidad, lugar, km }) => ({
+    fecha, localidad, lugar, km
+  })),
+
+  gastos_transporte: gastosTransporteRows.map(({ fecha, concepto, importe, archivo }) => ({
+    fecha, concepto, importe, archivo
+  })),
+
+  gastos_dietas: gastosDietasRows.map(({ fecha, concepto, importe, archivo }) => ({
+    fecha, concepto, importe, archivo
+  }))
+};
+// Historial de correcciones: comparar estados
+const normalizarParaHistorial = (datos) => {
+  const ordenarRegistros = (registros, tipo) =>
+  (registros || [])
+    .map((registro) => {
+      if (tipo === 'desplazamientos') {
+        return {
+          fecha: registro.fecha || null,
+          localidad: registro.localidad || '',
+          lugar: registro.lugar || '',
+          km: Number(registro.km || 0)
+        };
+      }
+
+      return {
+        fecha: registro.fecha || null,
+        concepto: registro.concepto || '',
+        importe: Number(registro.importe || 0),
+        archivo: registro.archivo || null
+      };
+    })
+    .map((registro) => JSON.stringify(registro))
+    .sort();
+
+  return {
+    asistencia: Number(datos.asistencia ?? 0),
+    semanas: Number(datos.semanas ?? 0),
+    residence_address: datos.residence_address || null,
+    residence_km: datos.residence_km == null
+      ? null
+      : Number(datos.residence_km),
+    completado: datos.completado === true,
+    desplazamientos: ordenarRegistros(datos.desplazamientos, 'desplazamientos'),
+gastos_transporte: ordenarRegistros(datos.gastos_transporte, 'gastos'),
+gastos_dietas: ordenarRegistros(datos.gastos_dietas, 'gastos')
+  };
+};
+
+const hayCorrecciones = datosAnteriores !== null &&
+  JSON.stringify(normalizarParaHistorial(datosAnteriores)) !==
+  JSON.stringify(normalizarParaHistorial(datosNuevos));
+  // Historial de correcciones: registrar modificaciones
+if (hayCorrecciones) {
+  const { error: historialError } = await supabase
+    .from('historial_correcciones')
+    .insert({
+      formulario_id: formularioId,
+      username,
+      year: parsedYear,
+      month: parsedMonth,
+      modificado_por: requester.username,
+      datos_anteriores: datosAnteriores,
+      datos_nuevos: datosNuevos,
+      estado: 'pendiente'
+    });
+
+  if (historialError) {
+    console.error('Error registrando historial de correcciones:', historialError);
+    throw historialError;
+  }
+}
     console.log('✅ Guardado exitoso:', data);
     res.json({ message: 'Formulario guardado exitosamente', formulario: data });
   } catch (error) {
