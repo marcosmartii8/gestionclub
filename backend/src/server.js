@@ -1,4 +1,4 @@
-import { prepararDatosFormularioRPC } from './formulario-rpc.js';
+﻿import { prepararDatosFormularioRPC } from './formulario-rpc.js';
 import express from "express";
 import cors from "cors";
 import multer from "multer";
@@ -2708,7 +2708,18 @@ app.get('/api/formularios', requireAuthenticated, async (req, res) => {
     if (requester.role !== 'voluntario' && !isManagerRole(requester.role)) {
       return res.status(403).json({ message: 'Rol no autorizado para consultar formularios' });
     }
+    const { year, month, username } = req.query;
 
+const filterYear = year && year !== 'all' ? Number(year) : null;
+const filterMonth = month && month !== 'all' ? Number(month) : null;
+const filterUsername = username && username !== 'all' ? String(username) : null;
+
+if (
+  (filterYear !== null && (!Number.isInteger(filterYear) || filterYear < 2000 || filterYear > 2100)) ||
+  (filterMonth !== null && (!Number.isInteger(filterMonth) || filterMonth < 0 || filterMonth > 11))
+) {
+  return res.status(400).json({ message: 'Filtros de año o mes no válidos' });
+}
     console.log('📋 Obteniendo todos los formularios...');
     // Obtener solo los usuarios que el solicitante puede consultar
     let usersQuery = supabase
@@ -2737,12 +2748,26 @@ app.get('/api/formularios', requireAuthenticated, async (req, res) => {
     }
 
     // Obtener solo los formularios de los usuarios autorizados
-    const { data: formularios, error: formError } = await supabase
-      .from('formularios')
-      .select('*')
-      .in('username', allowedUsernames)
-      .order('year', { ascending: false })
-      .order('month', { ascending: false });
+    let formulariosQuery = supabase
+  .from('formularios')
+  .select('*')
+  .in('username', allowedUsernames);
+
+if (filterYear !== null) {
+  formulariosQuery = formulariosQuery.eq('year', filterYear);
+}
+
+if (filterMonth !== null) {
+  formulariosQuery = formulariosQuery.eq('month', filterMonth);
+}
+
+if (filterUsername !== null) {
+  formulariosQuery = formulariosQuery.eq('username', filterUsername);
+}
+
+const { data: formularios, error: formError } = await formulariosQuery
+  .order('year', { ascending: false })
+  .order('month', { ascending: false });
 
     if (formError) {
       console.error('❌ Error al obtener formularios:', formError);

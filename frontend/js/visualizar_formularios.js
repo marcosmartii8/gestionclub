@@ -495,11 +495,27 @@ async function abrirJustificanteSeguro(categoria, gastoId) {
         }
 
         async function loadForms() {
+                        const year = document.getElementById('filter-year').value;
+            const month = document.getElementById('filter-month').value;
+            const username = document.getElementById('filter-username').value;
+
+            if (year === 'all' && month === 'all' && username === 'all') {
+                allFormularios = [];
+                document.getElementById('forms-table-body').innerHTML = '';
+                notify('Selecciona al menos un filtro para buscar formularios.', 'error');
+                return;
+            }
+
+            const params = new URLSearchParams();
+
+            if (year !== 'all') params.set('year', year);
+            if (month !== 'all') params.set('month', month);
+            if (username !== 'all') params.set('username', username);
             const tableBody = document.getElementById('forms-table-body');
             tableBody.innerHTML = ''; // Clear existing rows
 
             try {
-                const response = await fetch('/api/formularios', {
+                const response = await fetch(`/api/formularios?${params.toString()}`, {
                     headers: getAuthHeaders()
                 });
 
@@ -612,8 +628,7 @@ async function abrirJustificanteSeguro(categoria, gastoId) {
 
             applyMobileFormsTableLabels();
 
-            // Poblar filtro de años después de cargar formularios
-            populateYearFilterFromAPI();
+            // Mantener las opciones de años disponibles
             if (isTrackerVisible()) {
                 loadCompletionTracker();
             }
@@ -1302,7 +1317,8 @@ window.descargarTicketsZIP = descargarTicketsZIP;
 
 async function initializePage() {
     await loadUsers();
-    await loadForms();
+    allFormularios = [];
+    document.getElementById('forms-table-body').innerHTML = '';
 
     const zipButton = document.getElementById('download-tickets-zip');
     const role = String(currentUserData?.role || '').toLowerCase().trim();
