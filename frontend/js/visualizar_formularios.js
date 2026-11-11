@@ -924,12 +924,43 @@ window.nextDietExpenseIndex = window.existingFilesData.diet.length;
                             <select id="edit-weeksInMonth">
                                 ${[1, 2, 3, 4, 5].map(week => `<option value="${week}" ${week == formData.weeksInMonth ? 'selected' : ''}>${week} semana${week > 1 ? 's' : ''}</option>`).join('')}
                             </select>
+                            <div id="edit-resumen-economico" style="margin:20px 0; padding:15px; background:#f4f7fb; border:1px solid #d5e0ed; border-radius:8px; color:#222;">
+    <h3 style="margin-top:0;">Resumen economico</h3>
+    <p>Coste original: <strong id="edit-coste-original">0,00 EUR</strong></p>
+    <p>Coste provisional: <strong id="edit-coste-provisional">0,00 EUR</strong></p>
+    <p>Diferencia: <strong id="edit-coste-diferencia">0,00 EUR</strong></p>
+</div>
                             <button type="button" onclick="saveEditedForm(event, '${formUser}', ${year}, ${month})">Guardar</button>
                             <button type="button" onclick="closeEditForm()">Cancelar</button>
                         </form>
                     </div>
                 `;
                 document.body.insertAdjacentHTML('beforeend', modalHtml);
+
+// Inicializar el coste original del formulario
+window.costeOriginalFormulario = calcularCosteIndividual(formData);
+
+// Mostrar los importes al abrir el editor
+actualizarResumenEconomico();
+
+// Actualizar al cambiar cualquier campo, incluido el selector de semanas
+const editorEconomico = document.getElementById('edit-form');
+
+editorEconomico.addEventListener('input', actualizarResumenEconomico);
+editorEconomico.addEventListener('change', actualizarResumenEconomico);
+
+// Detectar cuando se anaden o eliminan filas de gastos o desplazamientos
+const observadorEconomico = new MutationObserver(actualizarResumenEconomico);
+
+['edit-awayMatches', 'edit-transportExpenses', 'edit-dietExpenses']
+    .forEach(id => {
+        const contenedor = document.getElementById(id);
+        if (contenedor) {
+            observadorEconomico.observe(contenedor, { childList: true });
+        }
+    });
+
+observadorEconomico.observe(editorEconomico, { childList: true });
                 }
             } catch (error) {
                 console.error('Error cargando formulario:', error);
@@ -961,7 +992,7 @@ window.nextDietExpenseIndex = window.existingFilesData.diet.length;
             const index = window.nextTransportExpenseIndex++;
             if (!window.existingFilesData) window.existingFilesData = { transport: [], diet: [] };
             window.nextTransportExpenseIndex ??= window.existingFilesData.transport.length;
-const uniqueIndex = window.nextTransportExpenseIndex++;
+
             window.existingFilesData.transport[index] = null;
             
             const div = document.createElement('div');
@@ -988,7 +1019,7 @@ const uniqueIndex = window.nextTransportExpenseIndex++;
             const index = window.nextDietExpenseIndex++;
             if (!window.existingFilesData) window.existingFilesData = { transport: [], diet: [] };
             window.nextDietExpenseIndex ??= window.existingFilesData.diet.length;
-const uniqueIndex = window.nextDietExpenseIndex++;
+
             window.existingFilesData.diet[index] = null;
             
             const div = document.createElement('div');
@@ -1291,3 +1322,78 @@ async function initializePage() {
                 el.style.display = el.style.display === 'none' ? 'block' : 'none';
             }
         }
+function calcularCosteIndividual(formData) {
+    const numero = valor => Number.parseFloat(valor) || 0;
+
+    const kmPartidos = (formData.matches || []).reduce(
+        (total, partido) => total + numero(partido.km) * 2, 0
+    );
+
+    const kmEntrenamientos =
+        numero(formData.residenceKm) * 2 *
+        (Number.parseInt(formData.trainingAttendance, 10) || 0);
+
+    const dietasSemanales =
+        (Number.parseInt(formData.weeksInMonth, 10) || 0) * 15;
+
+    const transporte = (formData.transportExpenses || []).reduce(
+        (total, gasto) => total + numero(gasto.amount), 0
+    );
+
+    const dietasAdicionales = (formData.dietExpenses || []).reduce(
+        (total, gasto) => total + numero(gasto.amount), 0
+    );
+
+    return (
+        (kmPartidos + kmEntrenamientos) * 0.26 +
+        dietasSemanales +
+        transporte +
+        dietasAdicionales
+    );
+}
+function actualizarResumenEconomico() {
+    const modal = document.getElementById('edit-form-modal');
+    if (!modal) return;
+
+    const numero = valor => Number.parseFloat(valor) || 0;
+
+    const matches = Array.from(
+        modal.querySelectorAll('#edit-awayMatches > div')
+    ).map(div => ({
+        km: div.querySelectorAll('input[type="number"]')[0]?.value || 0
+    }));
+
+    const leerGastos = selector =>
+        Array.from(modal.querySelectorAll(selector)).map(div => ({
+            amount: div.querySelector('input[type="number"]')?.value || 0
+        }));
+
+    const datos = {
+        matches,
+        residenceKm: document.getElementById('edit-residenceKm')?.value || 0,
+        trainingAttendance: document.getElementById('edit-trainingAttendance')?.value || 0,
+        weeksInMonth: document.getElementById('edit-weeksInMonth')?.value || 0,
+        transportExpenses: leerGastos('#edit-transportExpenses > div'),
+        dietExpenses: leerGastos('#edit-dietExpenses > div')
+    };
+
+    const provisional = calcularCosteIndividual(datos);
+    const original = Number(window.costeOriginalFormulario) || 0;
+    const diferencia = provisional - original;
+
+    const formato = valor => valor.toLocaleString('es-ES', {
+        style: 'currency',
+        currency: 'EUR'
+    });
+
+    document.getElementById('edit-coste-original').textContent = formato(original);
+    document.getElementById('edit-coste-provisional').textContent = formato(provisional);
+
+    const elementoDiferencia = document.getElementById('edit-coste-diferencia');
+    elementoDiferencia.textContent =
+        (diferencia > 0 ? '+' : '') + formato(diferencia);
+
+    elementoDiferencia.style.color =
+        diferencia > 0 ? '#c62828' :
+        diferencia < 0 ? '#2e7d32' : '#333';
+}
