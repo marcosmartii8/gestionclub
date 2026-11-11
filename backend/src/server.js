@@ -1,3 +1,4 @@
+import { prepararDatosFormularioRPC } from './formulario-rpc.js';
 import express from "express";
 import cors from "cors";
 import multer from "multer";
@@ -2979,6 +2980,158 @@ app.get('/api/formularios/estado-mensual', requireRole(['lider', 'administrador'
   }
 });
 
+app.get('/api/formularios/historial', requireAuthenticated, async (req, res) => {
+  try {
+    const requester = req.requester;
+
+    if (!isManagerRole(requester.role)) {
+      return res.status(403).json({
+        message: 'Acceso exclusivo para responsables'
+      });
+    }
+
+    if (!isSuperadmin(requester) && !requester.clubCode) {
+      return res.status(403).json({
+        message: 'No se pudo determinar el club'
+      });
+    }
+
+    const estado = req.query.estado;
+
+    if (estado && !['pendiente', 'revisada'].includes(estado)) {
+      return res.status(400).json({
+        message: 'Estado de correcci?n no v?lido'
+      });
+    }
+
+    let usersQuery = supabase
+      .from('users')
+      .select('username, full_name, club_code');
+
+    if (!isSuperadmin(requester)) {
+      usersQuery = usersQuery.eq('club_code', requester.clubCode);
+    }
+
+    const { data: users, error: usersError } = await usersQuery;
+
+    if (usersError) throw usersError;
+
+    const usernames = (users || [])
+      .map(user => user.username)
+      .filter(Boolean);
+
+    if (usernames.length === 0) {
+      return res.json([]);
+    }
+
+    let historialQuery = supabase
+      .from('historial_correcciones')
+      .select('*')
+      .in('username', usernames)
+      .order('fecha', { ascending: false });
+
+    if (estado) {
+      historialQuery = historialQuery.eq('estado', estado);
+    }
+
+    const { data: historial, error: historialError } =
+      await historialQuery;
+
+    if (historialError) throw historialError;
+
+    const usuariosPorNombre = new Map(
+      (users || []).map(user => [user.username, user])
+    );
+
+    const resultado = (historial || []).map(correccion => ({
+      ...correccion,
+      full_name:
+        usuariosPorNombre.get(correccion.username)?.full_name ||
+        correccion.username,
+      club_code:
+        usuariosPorNombre.get(correccion.username)?.club_code || null
+    }));
+
+    return res.json(resultado);
+  } catch (error) {
+    console.error('Error consultando historial:', error);
+    return res.status(500).json({
+      message: 'Error al consultar historial de correcciones'
+    });
+  }
+});
+
+app.patch('/api/formularios/historial/:id/revisar', requireAuthenticated, async (req, res) => {
+  try {
+    const requester = req.requester;
+    const id = Number(req.params.id);
+
+    if (!isManagerRole(requester.role)) {
+      return res.status(403).json({ message: 'Acceso exclusivo para responsables' });
+    }
+
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return res.status(400).json({ message: 'Identificador de correcci?n no v?lido' });
+    }
+
+    if (!isSuperadmin(requester) && !requester.clubCode) {
+      return res.status(403).json({ message: 'No se pudo determinar el club' });
+    }
+
+    const { data: correccion, error: consultaError } = await supabase
+      .from('historial_correcciones')
+      .select('id, username, estado')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (consultaError) throw consultaError;
+
+    if (!correccion) {
+      return res.status(404).json({ message: 'Correcci?n no encontrada' });
+    }
+
+    const clubUsuario = await fetchUserClubCode(correccion.username);
+
+    if (!clubUsuario) {
+      return res.status(403).json({ message: 'No se pudo verificar el club de la correcci?n' });
+    }
+
+    if (!isSuperadmin(requester) && clubUsuario !== requester.clubCode) {
+      return res.status(403).json({ message: 'No autorizado para revisar correcciones de otro club' });
+    }
+
+    if (correccion.estado !== 'pendiente') {
+      return res.status(409).json({ message: 'La correcci?n ya no est? pendiente' });
+    }
+
+    const { data: actualizada, error: actualizacionError } = await supabase
+      .from('historial_correcciones')
+      .update({
+        estado: 'revisada',
+        revisado_por: requester.username,
+        revisado_at: new Date().toISOString()
+      })
+      .eq('id', id)
+      .eq('estado', 'pendiente')
+      .select('id, username, estado, revisado_por, revisado_at')
+      .maybeSingle();
+
+    if (actualizacionError) throw actualizacionError;
+
+    if (!actualizada) {
+      return res.status(409).json({ message: 'La correcci?n ya ha sido revisada' });
+    }
+
+    return res.json({
+      message: 'Correcci?n marcada como revisada',
+      correccion: actualizada
+    });
+  } catch (error) {
+    console.error('Error revisando correcci?n:', error);
+    return res.status(500).json({ message: 'Error al revisar la correcci?n' });
+  }
+});
+
 app.get('/api/formularios/:username', requireAuthenticated, requireSelfOrRole('username', ['lider', 'administrador']), async (req, res) => {
   try {
     const requester = req.requester || getRequesterIdentity(req);
@@ -3268,228 +3421,71 @@ const datosAnteriores = existingForm
       updated_at: new Date().toISOString()
     };
 
-    console.log('💾 Guardando en Supabase:', formularioData);
+    // Guardado transaccional del formulario y su historial.
+    const parametrosRPC = prepararDatosFormularioRPC({
+      formularioData,
+      desplazamientos,
+      gastosTransporte,
+      gastosDietas,
+      modificadoPor: requester.username
+    });
 
-    const { data, error } = await supabase
-      .from('formularios')
-      .upsert(formularioData, { onConflict: 'username,year,month' })
-      .select()
-      .single();
-
-    if (error) throw error;
-
-    const formularioId = data?.id;
-    if (!formularioId) {
-      throw new Error('No se pudo obtener el id del formulario para guardar desplazamientos');
-    }
-
-    // Reemplazar desplazamientos del formulario con el estado actual enviado por frontend.
-    const { error: deleteDesplazamientosError } = await supabase
-      .from('desplazamientos')
-      .delete()
-      .eq('formulario_id', formularioId);
-
-    if (deleteDesplazamientosError) throw deleteDesplazamientosError;
-
-    const desplazamientosRows = (desplazamientos || [])
-      .filter((d) => d && (d.date || d.locality || d.place || d.km))
-      .map((d) => ({
-        formulario_id: formularioId,
-        fecha: d.date || null,
-        localidad: d.locality || '',
-        lugar: d.place || '',
-        km: Number(d.km || 0),
-        created_at: new Date().toISOString()
-      }));
-
-    if (desplazamientosRows.length > 0) {
-      const { error: insertDesplazamientosError } = await supabase
-        .from('desplazamientos')
-        .insert(desplazamientosRows);
-
-      if (insertDesplazamientosError) throw insertDesplazamientosError;
-    }
-    const { data: oldTransportExpenses, error: oldTransportExpensesError } = await supabase
-      .from('gastos_transporte')
-      .select('archivo')
-      .eq('formulario_id', formularioId);
-
-    if (oldTransportExpensesError) throw oldTransportExpensesError;
-
-    const { data: oldDietExpenses, error: oldDietExpensesError } = await supabase
-      .from('gastos_dietas')
-      .select('archivo')
-      .eq('formulario_id', formularioId);
-
-    if (oldDietExpensesError) throw oldDietExpensesError;
-    // Reemplazar gastos de transporte del formulario con el estado actual enviado por frontend.
-    const { error: deleteGastosTransporteError } = await supabase
-      .from('gastos_transporte')
-      .delete()
-      .eq('formulario_id', formularioId);
-
-    if (deleteGastosTransporteError) throw deleteGastosTransporteError;
-
-    const gastosTransporteRows = (gastosTransporte || [])
-      .filter((g) => g && (g.date || g.concept || g.amount || g.fileUrl || g.url))
-      .map((g) => ({
-        formulario_id: formularioId,
-        fecha: g.date || null,
-        concepto: g.concept || '',
-        importe: Number(g.amount || 0),
-        archivo: g.fileUrl || g.url || null,
-        created_at: new Date().toISOString()
-      }));
-
-    if (gastosTransporteRows.length > 0) {
-      const { error: insertGastosTransporteError } = await supabase
-        .from('gastos_transporte')
-        .insert(gastosTransporteRows);
-
-      if (insertGastosTransporteError) throw insertGastosTransporteError;
-    }
-
-    // Reemplazar gastos de dietas del formulario con el estado actual enviado por frontend.
-    const { error: deleteGastosDietasError } = await supabase
-      .from('gastos_dietas')
-      .delete()
-      .eq('formulario_id', formularioId);
-
-    if (deleteGastosDietasError) throw deleteGastosDietasError;
-
-    const gastosDietasRows = (gastosDietas || [])
-      .filter((g) => g && (g.date || g.concept || g.amount || g.fileUrl || g.url))
-      .map((g) => ({
-        formulario_id: formularioId,
-        fecha: g.date || null,
-        concepto: g.concept || '',
-        importe: Number(g.amount || 0),
-        archivo: g.fileUrl || g.url || null,
-        created_at: new Date().toISOString()
-      }));
-
-    if (gastosDietasRows.length > 0) {
-      const { error: insertGastosDietasError } = await supabase
-        .from('gastos_dietas')
-        .insert(gastosDietasRows);
-
-      if (insertGastosDietasError) throw insertGastosDietasError;
-    }
-    const currentFileUrls = [
-      ...(gastosTransporteRows || []),
-      ...(gastosDietasRows || [])
-    ]
-      .map((gasto) => gasto.archivo)
-      .filter(Boolean);
-
-    const currentFilePaths = new Set(
-      currentFileUrls
-        .map(getTicketStoragePath)
-        .filter(Boolean)
-    );
-    const oldFilePaths = [
-      ...(oldTransportExpenses || []),
-      ...(oldDietExpenses || [])
+    // Identificar los justificantes anteriores.
+    const archivosAnteriores = [
+      ...(gastosTransporteAnteriores || []),
+      ...(gastosDietasAnteriores || [])
     ]
       .map((gasto) => getTicketStoragePath(gasto.archivo))
       .filter(Boolean);
 
-    const filesToDelete = [
-      ...new Set(oldFilePaths)
-    ].filter((filePath) => !currentFilePaths.has(filePath));
+    // La RPC guarda todos los datos en una sola transaccion.
+    const { data: resultadoRPC, error: errorRPC } = await supabase
+      .rpc('guardar_formulario_con_historial', parametrosRPC);
 
-    if (filesToDelete.length > 0) {
-      const { error: deleteFilesError } = await supabase.storage
+    if (errorRPC) throw errorRPC;
+
+    const formularioId = resultadoRPC?.id;
+    if (!formularioId) {
+      throw new Error('La RPC no devolvio el identificador del formulario');
+    }
+
+    // Recuperar el formulario completo para mantener el contrato del frontend.
+    const { data, error } = await supabase
+      .from('formularios')
+      .select('*')
+      .eq('id', formularioId)
+      .single();
+
+    if (error) throw error;
+
+    // Solo eliminar archivos despues de confirmar el guardado.
+    const archivosActuales = new Set(
+      [
+        ...parametrosRPC.p_gastos_transporte,
+        ...parametrosRPC.p_gastos_dietas
+      ]
+        .map((gasto) => getTicketStoragePath(gasto.archivo))
+        .filter(Boolean)
+    );
+
+    const archivosAEliminar = [
+      ...new Set(archivosAnteriores)
+    ].filter((ruta) => !archivosActuales.has(ruta));
+
+    if (archivosAEliminar.length > 0) {
+      const { error: errorArchivos } = await supabase.storage
         .from(TICKET_BUCKET)
-        .remove(filesToDelete);
+        .remove(archivosAEliminar);
 
-      if (deleteFilesError) {
-        console.error('Error eliminando justificantes antiguos:', deleteFilesError);
+      if (errorArchivos) {
+        console.error('Error eliminando justificantes antiguos:', errorArchivos);
       }
     }
-    // Historial de correcciones: preparar el estado nuevo
-const datosNuevos = {
-  asistencia: data.asistencia,
-  semanas: data.semanas,
-  residence_address: data.residence_address,
-  residence_km: data.residence_km,
-  completado: data.completado,
 
-  desplazamientos: desplazamientosRows.map(({ fecha, localidad, lugar, km }) => ({
-    fecha, localidad, lugar, km
-  })),
-
-  gastos_transporte: gastosTransporteRows.map(({ fecha, concepto, importe, archivo }) => ({
-    fecha, concepto, importe, archivo
-  })),
-
-  gastos_dietas: gastosDietasRows.map(({ fecha, concepto, importe, archivo }) => ({
-    fecha, concepto, importe, archivo
-  }))
-};
-// Historial de correcciones: comparar estados
-const normalizarParaHistorial = (datos) => {
-  const ordenarRegistros = (registros, tipo) =>
-  (registros || [])
-    .map((registro) => {
-      if (tipo === 'desplazamientos') {
-        return {
-          fecha: registro.fecha || null,
-          localidad: registro.localidad || '',
-          lugar: registro.lugar || '',
-          km: Number(registro.km || 0)
-        };
-      }
-
-      return {
-        fecha: registro.fecha || null,
-        concepto: registro.concepto || '',
-        importe: Number(registro.importe || 0),
-        archivo: registro.archivo || null
-      };
-    })
-    .map((registro) => JSON.stringify(registro))
-    .sort();
-
-  return {
-    asistencia: Number(datos.asistencia ?? 0),
-    semanas: Number(datos.semanas ?? 0),
-    residence_address: datos.residence_address || null,
-    residence_km: datos.residence_km == null
-      ? null
-      : Number(datos.residence_km),
-    completado: datos.completado === true,
-    desplazamientos: ordenarRegistros(datos.desplazamientos, 'desplazamientos'),
-gastos_transporte: ordenarRegistros(datos.gastos_transporte, 'gastos'),
-gastos_dietas: ordenarRegistros(datos.gastos_dietas, 'gastos')
-  };
-};
-
-const hayCorrecciones = datosAnteriores !== null &&
-  JSON.stringify(normalizarParaHistorial(datosAnteriores)) !==
-  JSON.stringify(normalizarParaHistorial(datosNuevos));
-  // Historial de correcciones: registrar modificaciones
-if (hayCorrecciones) {
-  const { error: historialError } = await supabase
-    .from('historial_correcciones')
-    .insert({
-      formulario_id: formularioId,
-      username,
-      year: parsedYear,
-      month: parsedMonth,
-      modificado_por: requester.username,
-      datos_anteriores: datosAnteriores,
-      datos_nuevos: datosNuevos,
-      estado: 'pendiente'
+    res.json({
+      message: 'Formulario guardado exitosamente',
+      formulario: data
     });
-
-  if (historialError) {
-    console.error('Error registrando historial de correcciones:', historialError);
-    throw historialError;
-  }
-}
-    console.log('✅ Guardado exitoso:', data);
-    res.json({ message: 'Formulario guardado exitosamente', formulario: data });
   } catch (error) {
     console.error('❌ Error al guardar formulario:', error);
     res.status(500).json({ message: 'Error al guardar formulario', error: error.message });

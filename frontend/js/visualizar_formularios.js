@@ -1268,15 +1268,347 @@ const uniqueIndex = window.nextDietExpenseIndex++;
 }
 
 window.descargarTicketsZIP = descargarTicketsZIP;
+
+function obtenerCambiosCorreccion(correccion) {
+    const anteriores = correccion.datos_anteriores || {};
+    const nuevos = correccion.datos_nuevos || {};
+
+    const etiquetas = {
+        asistencia: 'Asistencia',
+        semanas: 'Semanas del mes',
+        completado: 'Formulario completado',
+        residence_km: 'Distancia residencia',
+        residence_address: 'Direcci?n residencia',
+        desplazamientos: 'Desplazamientos',
+        gastos_transporte: 'Gastos de transporte',
+        gastos_dietas: 'Gastos de dietas'
+    };
+
+    const claves = new Set([
+        ...Object.keys(anteriores),
+        ...Object.keys(nuevos)
+    ]);
+
+    return [...claves]
+        .filter(clave =>
+            JSON.stringify(anteriores[clave] ?? null) !==
+            JSON.stringify(nuevos[clave] ?? null)
+        )
+        .map(clave => ({
+            campo: etiquetas[clave] || clave,
+            anterior: anteriores[clave] ?? null,
+            nuevo: nuevos[clave] ?? null
+        }));
+}
+
+
+
+function formatearElementoHistorial(campo, elemento) {
+    if (!elemento || typeof elemento !== 'object' || Array.isArray(elemento)) {
+        return String(elemento ?? 'Sin dato');
+    }
+
+    const partes = [];
+
+    if (elemento.fecha) {
+        const fecha = String(elemento.fecha);
+        const coincidencia = fecha.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+
+        partes.push(
+            coincidencia
+                ? coincidencia[3] + '/' + coincidencia[2] + '/' + coincidencia[1]
+                : fecha
+        );
+    }
+
+    if (campo === 'Desplazamientos') {
+        if (elemento.lugar) partes.push(String(elemento.lugar));
+        if (elemento.localidad) partes.push(String(elemento.localidad));
+        if (elemento.km != null) partes.push(String(elemento.km) + ' km');
+    } else {
+        if (elemento.concepto) partes.push(String(elemento.concepto));
+
+        if (elemento.importe != null) {
+            const importe = Number(elemento.importe);
+            partes.push(
+                Number.isFinite(importe)
+                    ? importe.toLocaleString('es-ES', {
+                        style: 'currency',
+                        currency: 'EUR'
+                    })
+                    : String(elemento.importe)
+            );
+        }
+    }
+
+    return partes.length > 0
+        ? partes.join(' ? ')
+        : JSON.stringify(elemento);
+}
+
+function mostrarHistorialCorrecciones(correcciones) {
+    const tbody = document.getElementById('historial-tabla-body');
+    if (!tbody) return;
+
+    tbody.replaceChildren();
+
+    if (!Array.isArray(correcciones) || correcciones.length === 0) {
+        const fila = tbody.insertRow();
+        const celda = fila.insertCell();
+        celda.colSpan = 6;
+        celda.textContent = 'No hay correcciones para este estado.';
+        return;
+    }
+
+    for (const correccion of correcciones) {
+        const fila = tbody.insertRow();
+        const cambios = obtenerCambiosCorreccion(correccion);
+
+        const usuario = fila.insertCell();
+        usuario.textContent = correccion.full_name || correccion.username || '-';
+
+        const fecha = fila.insertCell();
+        const fechaValor = new Date(correccion.fecha);
+        fecha.textContent = Number.isNaN(fechaValor.getTime())
+            ? '-'
+            : fechaValor.toLocaleString('es-ES');
+
+        const modificacion = fila.insertCell();
+
+        if (cambios.length === 0) {
+            modificacion.textContent = 'Sin diferencias detectadas';
+        } else {
+            const lista = document.createElement('ul');
+
+            for (const cambio of cambios) {
+                const elemento = document.createElement('li');
+
+                const formatear = valor => {
+                    if (valor === null || valor === undefined) return 'Sin dato';
+                    if (typeof valor === 'object') {
+                        return Array.isArray(valor)
+                            ? 'Lista de ' + valor.length + ' elementos'
+                            : 'Datos modificados';
+                    }
+                    if (typeof valor === 'boolean') return valor ? 'S?' : 'No';
+                    return String(valor);
+                };
+
+                if (Array.isArray(cambio.anterior) || Array.isArray(cambio.nuevo)) {
+                    const detalles = describirCambioListaHistorial(cambio);
+
+                    if (detalles.length === 0) {
+                        elemento.textContent = cambio.campo + ': sin diferencias de contenido';
+                    } else {
+                        elemento.textContent = cambio.campo + ':';
+
+                        const sublista = document.createElement('ul');
+
+                        for (const detalle of detalles) {
+                            const subelemento = document.createElement('li');
+                            subelemento.textContent = detalle;
+                            sublista.appendChild(subelemento);
+                        }
+
+                        elemento.appendChild(sublista);
+                    }
+                } else {
+                    elemento.textContent =
+                        cambio.campo + ': ' +
+                        formatear(cambio.anterior) + ' \u2192 ' +
+                        formatear(cambio.nuevo);
+                }
+
+                lista.appendChild(elemento);
+            }
+
+            modificacion.appendChild(lista);
+        }
+
+        const estado = fila.insertCell();
+        estado.textContent = correccion.estado === 'revisada'
+            ? 'Revisada'
+            : 'Pendiente';
+
+        const revisadoPor = fila.insertCell();
+        revisadoPor.textContent = correccion.revisado_por || '-';
+
+        const acciones = fila.insertCell();
+
+        if (correccion.estado === 'pendiente') {
+            const boton = document.createElement('button');
+            boton.type = 'button';
+            boton.className = 'button-filter';
+            boton.textContent = 'Marcar como revisada';
+            boton.dataset.correccionId = String(correccion.id);
+            boton.disabled = false;
+
+            boton.addEventListener('click', async () => {
+                const confirmado = await confirmAction(
+                    'Confirmas que has revisado esta correccion?'
+                );
+
+                if (!confirmado) return;
+
+                boton.disabled = true;
+                boton.textContent = 'Guardando...';
+
+                try {
+                    const response = await fetch(
+                        '/api/formularios/historial/' +
+                        encodeURIComponent(correccion.id) +
+                        '/revisar',
+                        {
+                            method: 'PATCH',
+                            headers: getAuthHeaders()
+                        }
+                    );
+
+                    if (handleAuthFailure(response)) return;
+
+                    if (!response.ok) {
+                        const error = await response.json().catch(() => ({}));
+                        throw new Error(
+                            error.message || 'No se pudo guardar la revision'
+                        );
+                    }
+
+                    notify('Correccion marcada como revisada.', 'success');
+                    await cargarHistorialCorrecciones();
+
+                } catch (error) {
+                    console.error('Error revisando correccion:', error);
+                    notify(error.message, 'error');
+                    boton.disabled = false;
+                    boton.textContent = 'Marcar como revisada';
+                }
+            });
+
+            acciones.appendChild(boton);
+        } else {
+            acciones.textContent = 'Revisión completada';
+        }
+    }
+}
+
+
+
+function describirCambioListaHistorial(cambio) {
+    const anteriores = Array.isArray(cambio.anterior) ? cambio.anterior : [];
+    const nuevos = Array.isArray(cambio.nuevo) ? cambio.nuevo : [];
+    const descripciones = [];
+
+    // Detectar elementos agregados y eliminados, respetando duplicados.
+    const usados = new Set();
+    const eliminados = [];
+
+    for (const anterior of anteriores) {
+        const indice = nuevos.findIndex((nuevo, i) =>
+            !usados.has(i) &&
+            JSON.stringify(anterior) === JSON.stringify(nuevo)
+        );
+
+        if (indice >= 0) {
+            usados.add(indice);
+        } else {
+            eliminados.push(anterior);
+        }
+    }
+
+    const agregados = nuevos.filter((_, i) => !usados.has(i));
+
+    // Sin identificadores estables no podemos asegurar qu? elemento
+    // se edit?: mostramos las diferencias como altas y bajas.
+    for (const elemento of eliminados) {
+        descripciones.push(
+            'Eliminado: ' + formatearElementoHistorial(cambio.campo, elemento)
+        );
+    }
+
+    for (const elemento of agregados) {
+        descripciones.push(
+            'Añadido: ' + formatearElementoHistorial(cambio.campo, elemento)
+        );
+    }
+
+    return descripciones;
+}
+
+async function cargarHistorialCorrecciones() {
+    const tbody = document.getElementById('historial-tabla-body');
+    const selector = document.getElementById('historial-estado');
+
+    if (!tbody || !selector) return;
+
+    const estado = selector.value;
+
+    if (!['pendiente', 'revisada'].includes(estado)) return;
+
+    tbody.replaceChildren();
+
+    const fila = tbody.insertRow();
+    const celda = fila.insertCell();
+    celda.colSpan = 6;
+    celda.textContent = 'Cargando historial...';
+
+    try {
+        const response = await fetch(
+            '/api/formularios/historial?estado=' + encodeURIComponent(estado),
+            { headers: getAuthHeaders() }
+        );
+
+        if (handleAuthFailure(response)) return;
+
+        if (!response.ok) {
+            const error = await response.json().catch(() => ({}));
+            throw new Error(error.message || 'No se pudo cargar el historial');
+        }
+
+        const correcciones = await response.json();
+        mostrarHistorialCorrecciones(correcciones);
+
+    } catch (error) {
+        console.error('Error cargando historial:', error);
+        tbody.replaceChildren();
+
+        const filaError = tbody.insertRow();
+        const celdaError = filaError.insertCell();
+        celdaError.colSpan = 6;
+        celdaError.textContent = 'Error al cargar el historial. Int?ntalo de nuevo.';
+
+        notify('No se pudo cargar el historial de correcciones.', 'error');
+    }
+}
+
         async function initializePage() {
     await loadUsers();
     await loadForms();
-
     const zipButton = document.getElementById('download-tickets-zip');
-    const role = String(currentUserData?.role || '').toLowerCase();
+    const historialSection = document.getElementById('correcciones-historial');
+    const role = String(currentUserData?.role || '').toLowerCase().trim();
+    const esResponsable = ['lider', 'administrador'].includes(role);
 
     if (zipButton) {
-        zipButton.disabled = !['lider', 'administrador'].includes(role);
+        zipButton.disabled = !esResponsable;
+    }
+
+    if (historialSection) {
+        historialSection.hidden = !esResponsable;
+
+        if (esResponsable) {
+            const selectorEstado = document.getElementById('historial-estado');
+            const botonActualizar = document.getElementById('historial-actualizar');
+
+            if (selectorEstado) {
+                selectorEstado.addEventListener('change', cargarHistorialCorrecciones);
+            }
+
+            if (botonActualizar) {
+                botonActualizar.addEventListener('click', cargarHistorialCorrecciones);
+            }
+
+            await cargarHistorialCorrecciones();
+        }
     }
 }
 

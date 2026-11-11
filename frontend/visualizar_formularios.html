@@ -168,6 +168,67 @@
             </table>
         </div>
 
+
+        <!-- Historial de correcciones: exclusivo para responsables -->
+        <section id="correcciones-historial" class="filters-section" hidden>
+            <style>
+                #correcciones-historial > p {
+                    color: #24564f;
+                    margin: 12px 0 20px;
+                    line-height: 1.5;
+                }
+
+                #historial-tabla td {
+                    vertical-align: middle;
+                    padding: 14px 12px;
+                }
+
+                #historial-tabla td ul {
+                    margin: 0;
+                    padding-left: 20px;
+                    text-align: left;
+                }
+
+                #historial-tabla td li {
+                    margin-bottom: 6px;
+                    line-height: 1.4;
+                }
+            </style>
+            <h3>Historial de correcciones</h3>
+            <p>Consulta las modificaciones realizadas en los formularios y revisa las pendientes.</p>
+
+            <div class="filter-group">
+                <div class="filter-item">
+                    <label for="historial-estado">Estado:</label>
+                    <select id="historial-estado">
+                        <option value="pendiente">Pendientes</option>
+                        <option value="revisada">Revisadas</option>
+                    </select>
+                </div>
+                <button type="button" class="button-filter" id="historial-actualizar">
+                    Actualizar historial
+                </button>
+            </div>
+
+            <div class="table-wrapper">
+                <table id="historial-tabla">
+                    <thead>
+                        <tr>
+                            <th>Usuario</th>
+                            <th>Fecha</th>
+                            <th>Modificación</th>
+                            <th>Estado</th>
+                            <th>Revisado por</th>
+                            <th>Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody id="historial-tabla-body">
+                        <tr><td colspan="6">Historial pendiente de cargar.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
         <button class="button-back" onclick="goBack()">← Volver</button>
     </div>
     <script src="js/auth-utils.js?v=20260723a"></script>
