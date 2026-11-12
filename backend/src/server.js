@@ -3384,9 +3384,31 @@ const datosAnteriores = existingForm
       gastos_dietas: gastosDietasAnteriores
     }
   : null;
-    const completedValue = completionRequested
+      let completedValue = completionRequested
       ? completado
       : (existingForm?.completado === true);
+
+      const gastosSinJustificante = [
+      ...(gastosTransporte || []),
+      ...(gastosDietas || [])
+    ]
+      .filter(gasto =>
+        gasto && (
+          gasto.date ||
+          gasto.concept ||
+          gasto.amount ||
+          gasto.fileUrl ||
+          gasto.url
+        )
+      )
+      .some(gasto => {
+        const justificante = gasto.fileUrl || gasto.url;
+        return !justificante || !String(justificante).trim();
+      });
+
+    if (completedValue && gastosSinJustificante) {
+      completedValue = false;
+    }
 
     let completedAtValue = existingForm?.completado_at || null;
     let completedByValue = existingForm?.completado_by || null;
@@ -3415,14 +3437,14 @@ const datosAnteriores = existingForm
       }
     }
 
-    if (completionRequested) {
-      if (completedValue) {
+    if (completedValue) {
+      if (completionRequested) {
         completedAtValue = existingForm?.completado_at || new Date().toISOString();
         completedByValue = existingForm?.completado_by || requester.username || username;
-      } else {
-        completedAtValue = null;
-        completedByValue = null;
       }
+    } else {
+      completedAtValue = null;
+      completedByValue = null;
     }
 
     const formularioData = {
@@ -3543,7 +3565,49 @@ app.patch('/api/formularios/:username/:year/:month/completar', requireAuthentica
     if (!existingForm) {
       return res.status(404).json({ message: 'No se encontró el formulario para ese periodo' });
     }
+    if (completed) {
+      const { data: transportExpenses, error: transportError } = await supabase
+        .from('gastos_transporte')
+        .select('id, archivo')
+        .eq('formulario_id', existingForm.id);
 
+      if (transportError) throw transportError;
+
+      const { data: dietExpenses, error: dietError } = await supabase
+        .from('gastos_dietas')
+        .select('id, archivo')
+        .eq('formulario_id', existingForm.id);
+
+      if (dietError) throw dietError;
+
+      const missingTransport = (transportExpenses || []).filter(
+        gasto => !gasto.archivo || !String(gasto.archivo).trim()
+      );
+
+      const missingDiets = (dietExpenses || []).filter(
+        gasto => !gasto.archivo || !String(gasto.archivo).trim()
+      );
+
+      if (missingTransport.length > 0 || missingDiets.length > 0) {
+        const pendientes = [];
+
+        if (missingTransport.length > 0) {
+          pendientes.push(
+            `${missingTransport.length} ${missingTransport.length === 1 ? 'gasto' : 'gastos'} de transporte`
+          );
+        }
+
+        if (missingDiets.length > 0) {
+          pendientes.push(
+            `${missingDiets.length} ${missingDiets.length === 1 ? 'gasto' : 'gastos'} de dietas`
+          );
+        }
+
+        return res.status(400).json({
+          message: `No puedes completar el formulario. Faltan justificantes en: ${pendientes.join(' y ')}.`
+        });
+      }
+    }
     const updatePayload = {
       completado: completed,
       completado_at: completed ? new Date().toISOString() : null,
