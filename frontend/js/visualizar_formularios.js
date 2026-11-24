@@ -1314,9 +1314,49 @@ observadorEconomico.observe(editorEconomico, { childList: true });
 }
 
 window.descargarTicketsZIP = descargarTicketsZIP;
+async function loadClubYears() {
+    const yearFilter = document.getElementById('filter-year');
 
+    yearFilter.innerHTML = '<option value="all">Todos</option>';
+
+    try {
+        const response = await fetch('/api/clubs/me', {
+            headers: getAuthHeaders()
+        });
+
+        if (!response.ok) {
+            if (handleAuthFailure(response)) return;
+            throw new Error(`Error HTTP ${response.status}`);
+        }
+
+        const club = await response.json();
+
+        const currentYear = new Date().getFullYear();
+        const startYear = Number(
+            String(club.created_at || '').slice(0, 4)
+        );
+
+        if (!Number.isInteger(startYear) ||
+            startYear < 1900 ||
+            startYear > currentYear) {
+            throw new Error('Fecha de incorporación no válida');
+        }
+
+        for (let year = startYear; year <= currentYear; year++) {
+            const option = document.createElement('option');
+            option.value = String(year);
+            option.textContent = String(year);
+            yearFilter.appendChild(option);
+        }
+
+    } catch (error) {
+        console.error('Error cargando años del club:', error);
+        notify('No se han podido cargar los años del club.', 'error');
+    }
+}
 async function initializePage() {
     await loadUsers();
+    await loadClubYears();
     allFormularios = [];
     document.getElementById('forms-table-body').innerHTML = '';
 
