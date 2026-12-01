@@ -73,8 +73,73 @@ try {
     document.getElementById('address').value = userData.address || '';
     document.getElementById('phone').value = userData.phone || '';
     document.getElementById('km').value = userData.km ?? '';
+    document.getElementById('city').value = userData.city || '';
+    document.getElementById('postal-code').value = userData.postalCode || '';
     document.getElementById('club-code').value = userData.clubCode || userData.clubcode || '';
     document.getElementById('role').value = userData.role || '';
+
+    const currentRole = String(userData.role || '').toLowerCase();
+    const currentUsername = String(userData.username || '');
+    const clubSection = document.getElementById('institutional-club-section');
+
+    if (clubSection && currentRole === 'lider' && currentUsername !== 'superadmin') {
+        try {
+            const clubResponse = await fetch('/api/clubs/me', {
+                headers: getAuthHeaders()
+            });
+            if (clubResponse.ok) {
+                const club = await clubResponse.json();
+                clubSection.style.display = 'block';
+                document.getElementById('club-name').value = club.club_name || '';
+                document.getElementById('club-legal-name').value = club.legal_name || '';
+                document.getElementById('club-registered-address').value = club.registered_address || '';
+                document.getElementById('club-registry-name').value = club.registry_name || '';
+                document.getElementById('club-registry-section').value = club.registry_section || '';
+                document.getElementById('club-registry-number').value = club.registry_number || '';
+                document.getElementById('club-registry-date').value = club.registry_date || '';
+                document.getElementById('club-signature-city').value = club.signature_city || '';
+                document.getElementById('club-president').value = club.nom_presidente || '';
+                document.getElementById('club-president-dni').value = club.dni_presidente || '';
+
+                document.getElementById('save-club-institutional-btn').onclick = async function() {
+                    const saveClubButton = this;
+                    saveClubButton.disabled = true;
+                    try {
+                        const response = await fetch(
+                            `/api/clubs/${encodeURIComponent(userData.clubCode)}`,
+                            {
+                                method: 'PATCH',
+                                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                                body: JSON.stringify({
+                                    club_name: document.getElementById('club-name').value,
+                                    legal_name: document.getElementById('club-legal-name').value,
+                                    registered_address: document.getElementById('club-registered-address').value,
+                                    registry_name: document.getElementById('club-registry-name').value,
+                                    registry_section: document.getElementById('club-registry-section').value,
+                                    registry_number: document.getElementById('club-registry-number').value,
+                                    registry_date: document.getElementById('club-registry-date').value,
+                                    signature_city: document.getElementById('club-signature-city').value,
+                                    nom_presidente: document.getElementById('club-president').value,
+                                    dni_presidente: document.getElementById('club-president-dni').value
+                                })
+                            }
+                        );
+                        const result = await response.json().catch(() => ({}));
+                        if (!response.ok) {
+                            throw new Error(result.message || 'No se pudieron guardar los datos institucionales');
+                        }
+                        alert('Datos institucionales guardados correctamente.');
+                    } catch (error) {
+                        alert(error.message);
+                    } finally {
+                        saveClubButton.disabled = false;
+                    }
+                };
+            }
+        } catch (error) {
+            console.error('Error cargando datos institucionales:', error);
+        }
+    }
 
     saveButton.onclick = async function() {
     const payload = {
@@ -83,7 +148,9 @@ try {
         dni: document.getElementById('dni').value,
         address: document.getElementById('address').value,
         phone: document.getElementById('phone').value,
-        km: document.getElementById('km').value
+        km: document.getElementById('km').value,
+        city: document.getElementById('city').value,
+        postalCode: document.getElementById('postal-code').value
     };
 
     saveButton.disabled = true;
@@ -125,6 +192,8 @@ try {
             email: userData.email ?? '',
             dni: userData.dni ?? '',
             address: userData.address ?? '',
+            city: userData.city ?? '',
+            postalCode: userData.postalCode ?? '',
             km: userData.km ?? '',
             clubCode: userData.clubCode,
             role: userData.role

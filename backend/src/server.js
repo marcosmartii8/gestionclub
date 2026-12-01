@@ -953,6 +953,35 @@ function validateClubFields(fields) {
     return 'DNI del presidente no válido';
   }
 
+  const institutionalTextFields = [
+    ['legal_name', 255],
+    ['registered_address', 500],
+    ['registry_name', 255],
+    ['registry_section', 100],
+    ['registry_number', 100],
+    ['signature_city', 100]
+  ];
+
+  for (const [field, maxLength] of institutionalTextFields) {
+    if (!isValidOptionalText(fields[field], maxLength)) {
+      return `Dato institucional no válido: ${field}`;
+    }
+  }
+
+  if (
+    fields.registry_date !== undefined &&
+    fields.registry_date !== null &&
+    fields.registry_date !== '' &&
+    (
+      typeof fields.registry_date !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(fields.registry_date) ||
+      Number.isNaN(Date.parse(`${fields.registry_date}T00:00:00Z`)) ||
+      new Date(`${fields.registry_date}T00:00:00Z`).toISOString().slice(0, 10) !== fields.registry_date
+    )
+  ) {
+    return 'Fecha de registro no válida';
+  }
+
   const colorFields = [
     'color_primary',
     'color_secondary',
@@ -1249,6 +1278,8 @@ function mapUserForClient(user, includeActive = false) {
     address: user.address || '',
     phone: user.phone || '',
     km: user.km ? user.km.toString() : '',
+    city: user.city || '',
+    postalCode: user.postal_code || '',
     leftAt: user.left_at || null
   };
 
@@ -2046,6 +2077,108 @@ app.get('/api/users/:username', requireAuthenticated, requireSelfOrRole('usernam
   }
 });
 
+app.get('/api/users/:username/acuerdo', requireRole(['lider']), async (req, res) => {
+  try {
+    const requester = req.requester || getRequesterIdentity(req);
+
+    if (isSuperadmin(requester)) {
+      return res.status(403).json({
+        message: 'El acuerdo se descarga exclusivamente desde el club del líder'
+      });
+    }
+
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(451).json({
+        message: 'La quinta cláusula está pendiente de revisión jurídica'
+      });
+    }
+
+    const username = req.params.username;
+    if (typeof username !== 'string' || username.trim() === '') {
+      return res.status(400).json({ message: 'Voluntario no válido' });
+    }
+
+    const { data: user, error: userError } = await supabase
+      .from('users')
+      .select('username, club_code, role, full_name, dni, address, city, postal_code')
+      .eq('username', username)
+      .maybeSingle();
+
+    if (userError) throw userError;
+    if (!user) {
+      return res.status(404).json({ message: 'Voluntario no encontrado' });
+    }
+    if (user.role !== 'voluntario') {
+      return res.status(400).json({ message: 'El acuerdo solo está disponible para voluntarios' });
+    }
+    if (
+      !requester.clubCode ||
+      user.club_code !== requester.clubCode
+    ) {
+      return res.status(403).json({
+        message: 'No autorizado para descargar acuerdos de otro club'
+      });
+    }
+
+    const { data: club, error: clubError } = await supabase
+      .from('clubs')
+      .select('*')
+      .eq('club_code', user.club_code)
+      .maybeSingle();
+
+    if (clubError) throw clubError;
+    if (!club) {
+      return res.status(404).json({ message: 'Club no encontrado' });
+    }
+
+    const missing = [];
+    if (!club.legal_name?.trim()) missing.push('Nombre legal del club');
+    if (!club.registered_address?.trim()) missing.push('Domicilio social del club');
+    if (!club.registry_name?.trim()) missing.push('Registro institucional');
+    if (!club.registry_section?.trim()) missing.push('Sección del registro');
+    if (!club.registry_number?.trim()) missing.push('Número de registro');
+    if (!club.registry_date) missing.push('Fecha de inscripción en el registro');
+    if (!club.nom_presidente?.trim()) missing.push('Nombre del presidente');
+    if (!club.dni_presidente?.trim()) missing.push('DNI del presidente');
+    if (!club.signature_city?.trim()) missing.push('Población de firma');
+    if (!user.full_name?.trim()) missing.push('Nombre completo del voluntario');
+    if (!user.dni?.trim()) missing.push('DNI del voluntario');
+    if (!user.address?.trim()) missing.push('Domicilio del voluntario');
+    if (!user.city?.trim()) missing.push('Población del voluntario');
+    if (!user.postal_code?.trim()) missing.push('Código postal del voluntario');
+
+    return res.json({
+      user: {
+        username: user.username,
+        fullName: user.full_name || '',
+        dni: user.dni || '',
+        address: user.address || '',
+        city: user.city || '',
+        postalCode: user.postal_code || ''
+      },
+      club: {
+        clubCode: club.club_code,
+        clubName: club.club_name || '',
+        legalName: club.legal_name || '',
+        registeredAddress: club.registered_address || '',
+        registryName: club.registry_name || '',
+        registrySection: club.registry_section || '',
+        registryNumber: club.registry_number || '',
+        registryDate: club.registry_date || '',
+        presidentName: club.nom_presidente || '',
+        presidentDni: club.dni_presidente || '',
+        signatureCity: club.signature_city || ''
+      },
+      missing
+    });
+  } catch (error) {
+    logSafeError('Error preparando acuerdo de voluntariado:', error);
+    return res.status(500).json({
+      message: 'No se pudo preparar el acuerdo'
+    });
+  }
+});
+
 app.post('/api/users', requireRole(['lider']), async (req, res) => {
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
         return res.status(400).json({
@@ -2078,7 +2211,9 @@ app.post('/api/users', requireRole(['lider']), async (req, res) => {
         !isValidOptionalEmail(email) ||
         !isValidOptionalText(dni, 30) ||
         !isValidOptionalText(address, 500) ||
-        !isValidOptionalText(phone, 40)
+        !isValidOptionalText(phone, 40) ||
+        !isValidOptionalText(city, 100) ||
+        !isValidOptionalText(postalCode, 20)
     ) {
         return res.status(400).json({
             error: 'Los datos personales no son válidos'
@@ -2231,7 +2366,7 @@ app.put('/api/users/:username', requireAuthenticated, requireSelfOrRole('usernam
     });
 }
   const oldUsername = req.params.username;
-  const { username: newUsername, password, clubCode, role, fullName, email, dni, address, phone, km } = req.body || {};
+  const { username: newUsername, password, clubCode, role, fullName, email, dni, address, phone, km, city, postalCode } = req.body || {};
   const requester = req.requester || getRequesterIdentity(req);
   const isLeader = requester.role === 'lider';
   const requesterIsSuperadmin = isSuperadmin(requester);
@@ -2252,7 +2387,7 @@ app.put('/api/users/:username', requireAuthenticated, requireSelfOrRole('usernam
   try {
     const { data: targetUser, error: targetUserError } = await supabase
       .from('users')
-      .select('username, club_code, role, full_name, email, dni, address, phone, km, left_at, active')
+      .select('username, club_code, role, full_name, email, dni, address, phone, km, city, postal_code, left_at, active')
       .eq('username', oldUsername)
       .maybeSingle();
 
@@ -2412,7 +2547,7 @@ if (role !== undefined) {
             });
         }
         if (
-            [password, fullName, email, dni, address, phone, km]
+            [password, fullName, email, dni, address, phone, km, city, postalCode]
                 .some(value => value !== undefined)
         ) {
             return res.status(409).json({
@@ -2426,6 +2561,8 @@ if (role !== undefined) {
     if (dni !== undefined) updateData.dni = dni;
     if (address !== undefined) updateData.address = address;
     if (phone !== undefined) updateData.phone = phone;
+    if (city !== undefined) updateData.city = city;
+    if (postalCode !== undefined) updateData.postal_code = postalCode;
     if (km !== undefined) updateData.km = normalizedKm;
 
     if (roleChanged) {
@@ -2924,8 +3061,23 @@ app.post('/api/clubs', requireSuperadmin, async (req, res) => {
         message: 'Datos del club no válidos'
       });
     }
-    const { club_code, club_name, nom_presidente, dni_presidente,
-        color_primary, color_secondary, text_color, accent_color } = req.body;
+    const {
+      club_code,
+      club_name,
+      nom_presidente,
+      dni_presidente,
+      legal_name,
+      registered_address,
+      registry_name,
+      registry_section,
+      registry_number,
+      registry_date,
+      signature_city,
+      color_primary,
+      color_secondary,
+      text_color,
+      accent_color
+    } = req.body;
 
     if (isReservedClubCode(club_code)) {
       return res.status(403).json({
@@ -2959,6 +3111,13 @@ if (validationError) {
   club_name,
   nom_presidente:  nom_presidente  || '',
   dni_presidente:  dni_presidente  || '',
+  legal_name: legal_name || null,
+  registered_address: registered_address || null,
+  registry_name: registry_name || null,
+  registry_section: registry_section || null,
+  registry_number: registry_number || null,
+  registry_date: registry_date || null,
+  signature_city: signature_city || null,
   color_primary:   color_primary   || '#004d40',
   color_secondary: color_secondary || '#1b5e20',
   text_color:      text_color      || '#f5f5f5',
@@ -2982,8 +3141,29 @@ if (validationError) {
   }
 });
 
-app.patch('/api/clubs/:club_code', requireSuperadmin, protectReservedClub, async (req, res) => {
+app.patch('/api/clubs/:club_code', requireAuthenticated, protectReservedClub, async (req, res) => {
   try {
+        const requester = req.requester || getRequesterIdentity(req);
+        const requesterIsSuperadmin = isSuperadmin(requester);
+
+        if (
+          !requesterIsSuperadmin &&
+          (requester.role !== 'lider' || !requester.clubCode)
+        ) {
+          return res.status(403).json({
+            message: 'Solo el líder de su club puede editar estos datos'
+          });
+        }
+
+        if (
+          !requesterIsSuperadmin &&
+          requester.clubCode !== req.params.club_code
+        ) {
+          return res.status(403).json({
+            message: 'No autorizado para editar otro club'
+          });
+        }
+
         if (
       !req.body ||
       typeof req.body !== 'object' ||
@@ -3005,7 +3185,7 @@ app.patch('/api/clubs/:club_code', requireSuperadmin, protectReservedClub, async
         'club_code'
       )
     ) {
-      return res.status(400).json({
+      return res.status(403).json({
         message: 'No se permite modificar el código del club'
       });
     }
@@ -3017,12 +3197,61 @@ app.patch('/api/clubs/:club_code', requireSuperadmin, protectReservedClub, async
         message: validationError
       });
     }
-    const { club_name, nom_presidente, dni_presidente,
-        color_primary, color_secondary, text_color, accent_color } = req.body;
+    const {
+      club_name,
+      nom_presidente,
+      dni_presidente,
+      legal_name,
+      registered_address,
+      registry_name,
+      registry_section,
+      registry_number,
+      registry_date,
+      signature_city,
+      color_primary,
+      color_secondary,
+      text_color,
+      accent_color
+    } = req.body;
+
+    if (!requesterIsSuperadmin) {
+      const leaderAllowedFields = new Set([
+        'club_name',
+        'nom_presidente',
+        'dni_presidente',
+        'legal_name',
+        'registered_address',
+        'registry_name',
+        'registry_section',
+        'registry_number',
+        'registry_date',
+        'signature_city'
+      ]);
+
+      const hasProtectedField = Object.keys(req.body).some(
+        field => !leaderAllowedFields.has(field)
+      );
+
+      if (hasProtectedField) {
+        return res.status(403).json({
+          message: 'El líder no puede modificar campos protegidos del club'
+        });
+      }
+    }
+
     const updateData = {};
     if (club_name       !== undefined) updateData.club_name       = club_name;
     if (nom_presidente  !== undefined) updateData.nom_presidente  = nom_presidente;
     if (dni_presidente  !== undefined) updateData.dni_presidente  = dni_presidente;
+    if (legal_name !== undefined) updateData.legal_name = legal_name;
+    if (registered_address !== undefined) updateData.registered_address = registered_address;
+    if (registry_name !== undefined) updateData.registry_name = registry_name;
+    if (registry_section !== undefined) updateData.registry_section = registry_section;
+    if (registry_number !== undefined) updateData.registry_number = registry_number;
+    if (registry_date !== undefined) {
+      updateData.registry_date = registry_date === '' ? null : registry_date;
+    }
+    if (signature_city !== undefined) updateData.signature_city = signature_city;
     if (color_primary   !== undefined) updateData.color_primary   = color_primary;
     if (color_secondary !== undefined) updateData.color_secondary = color_secondary;
     if (text_color      !== undefined) updateData.text_color      = text_color;

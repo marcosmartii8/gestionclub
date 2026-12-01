@@ -263,6 +263,13 @@ function renderUsers(users) {
             const editBtn = canEdit
               ? `<button onclick="editUser('${encoded}')" style="background: #0288d1; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; margin-right: 5px;">✏️ Editar</button>`
               : '';
+            const agreementBtn =
+              context.role === 'lider' &&
+              !context.isSuperadmin &&
+              user.role === 'voluntario' &&
+              user.clubCode === context.clubCode
+                ? `<button onclick="descargarAcuerdo('${encoded}')" style="background:#5e35b1;color:white;border:none;padding:8px 16px;border-radius:4px;cursor:pointer;margin-right:5px;">📄 Descargar acuerdo</button>`
+                : '';
             const accessBtn = canManage && !isFormerMember
               ? `<button onclick="toggleUserAccess('${encoded}')" class="${accessButtonClass}" id="access-btn-${encoded}">${accessButtonText}</button>`
               : '';
@@ -280,6 +287,7 @@ function renderUsers(users) {
                 <td>${user.role || ''}</td>
                 <td>
                     ${editBtn}
+                    ${agreementBtn}
                     ${membershipBtn}
                     ${deleteBtn}
                     ${accessBtn}
@@ -311,6 +319,14 @@ async function editUser(encodedKey) {
         // Mostrar el modal con los datos actuales
         document.getElementById('editUsername').value = user.username;
         document.getElementById('editPassword').value = '';
+        document.getElementById('editFullName').value = user.fullName || '';
+        document.getElementById('editEmail').value = user.email || '';
+        document.getElementById('editDni').value = user.dni || '';
+        document.getElementById('editAddress').value = user.address || '';
+        document.getElementById('editCity').value = user.city || '';
+        document.getElementById('editPostalCode').value = user.postalCode || '';
+        document.getElementById('editPhone').value = user.phone || '';
+        document.getElementById('editKm').value = user.km ?? '';
         document.getElementById('originalUsername').value = user.username;
         document.getElementById('editModal').style.display = 'block';
         
@@ -340,31 +356,35 @@ async function saveUserChanges(event) {
         return;
     }
 
-    if (!newPassword) {
-        notify('Introduce una nueva contraseña', 'error');
-        if (submitButton) submitButton.disabled = false;
-        return;
-    }
+    if (newPassword) {
+        if (
+            newPassword.length < 8 ||
+            newPassword.trim().length === 0
+        ) {
+            notify('La contraseña debe tener al menos 8 caracteres y no estar vacía', 'error');
+            if (submitButton) submitButton.disabled = false;
+            return;
+        }
 
-    if (
-        newPassword.length < 8 ||
-        newPassword.trim().length === 0
-    ) {
-        notify('La contraseña debe tener al menos 8 caracteres y no estar vacía', 'error');
-        if (submitButton) submitButton.disabled = false;
-        return;
-    }
-
-    if (new TextEncoder().encode(newPassword).length > 72) {
-        notify('La contraseña supera el tamaño máximo permitido', 'error');
-        if (submitButton) submitButton.disabled = false;
-        return;
+        if (new TextEncoder().encode(newPassword).length > 72) {
+            notify('La contraseña supera el tamaño máximo permitido', 'error');
+            if (submitButton) submitButton.disabled = false;
+            return;
+        }
     }
 
     try {
         const payload = {
-            password: newPassword
+            fullName: document.getElementById('editFullName').value,
+            email: document.getElementById('editEmail').value,
+            dni: document.getElementById('editDni').value,
+            address: document.getElementById('editAddress').value,
+            city: document.getElementById('editCity').value,
+            postalCode: document.getElementById('editPostalCode').value,
+            phone: document.getElementById('editPhone').value,
+            km: document.getElementById('editKm').value
         };
+        if (newPassword) payload.password = newPassword;
 
         const res = await fetch(
             `/api/users/${encodeURIComponent(originalUsername)}`,
@@ -447,6 +467,233 @@ function redirectToPersonalizedInterface() {
         notify('Error: Usuario no identificado.', 'error');
         window.location.href = 'inicio_app1.html';
     }
+
+    async function descargarAcuerdo(encodedKey) {
+        const username = decodeURIComponent(encodedKey);
+        try {
+            const response = await fetch(
+                `/api/users/${encodeURIComponent(username)}/acuerdo`,
+                { headers: getAuthHeaders() }
+            );
+            const data = await response.json().catch(() => ({}));
+
+            if (!response.ok) {
+                throw new Error(
+                    data.message ||
+                    'No se pudo preparar el acuerdo'
+                );
+            }
+
+            if (Array.isArray(data.missing) && data.missing.length > 0) {
+                notify(
+                    `Faltan datos necesarios:\n- ${data.missing.join('\n- ')}`,
+                    'error'
+                );
+                return;
+            }
+
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF({
+                orientation: 'portrait',
+                unit: 'mm',
+                format: 'a4'
+            });
+
+            const margin = 15;
+            const pageWidth = 210;
+            const pageHeight = 297;
+            const usableWidth = pageWidth - margin * 2;
+            const contentBottom = 278;
+            const fontSize = 11;
+            const lineHeight = 5.2;
+            let pageNumber = 1;
+            let y;
+
+            doc.setProperties({
+                title: 'Acuerdo de compromiso de voluntariado',
+                subject: 'Borrador pendiente de revisión jurídica',
+                author: data.club.legalName
+            });
+
+            const drawPageHeader = () => {
+                doc.setTextColor(190, 0, 0);
+                doc.setFontSize(8);
+                doc.text(
+                    'BORRADOR - PENDIENTE DE REVISION JURIDICA',
+                    pageWidth / 2,
+                    12,
+                    { align: 'center' }
+                );
+                doc.setTextColor(20, 20, 20);
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(fontSize);
+                doc.text(
+                    'ACUERDO DE COMPROMISO DE VOLUNTARIADO',
+                    pageWidth / 2,
+                    23,
+                    { align: 'center' }
+                );
+                doc.setFont('helvetica', 'normal');
+                y = 32;
+            };
+
+            const addPage = () => {
+                doc.addPage();
+                pageNumber += 1;
+                drawPageHeader();
+            };
+
+            const ensureSpace = height => {
+                if (y + height > contentBottom) addPage();
+            };
+
+            drawPageHeader();
+
+            const addParagraph = (text, options = {}) => {
+                const paragraphFontSize = options.fontSize || fontSize;
+                const fontStyle = options.bold ? 'bold' : 'normal';
+                const indent = options.indent || 0;
+                const textColor = options.color || [20, 20, 20];
+                doc.setFont('helvetica', fontStyle);
+                doc.setFontSize(paragraphFontSize);
+                const lines = doc.splitTextToSize(text, usableWidth - indent);
+                lines.forEach(line => {
+                    ensureSpace(lineHeight);
+                    doc.setFont('helvetica', fontStyle);
+                    doc.setFontSize(paragraphFontSize);
+                    doc.setTextColor(...textColor);
+                    doc.text(line, margin + indent, y);
+                    y += lineHeight;
+                });
+                y += options.after || 2;
+            };
+
+            const registryDate = data.club.registryDate
+                ? new Date(`${data.club.registryDate}T00:00:00`).toLocaleDateString('es-ES')
+                : '';
+            const registrySection = String(data.club.registrySection || '')
+                .trim()
+                .replace(/^secci[oó]n(?:\s+|:\s*)/i, '');
+            const volunteerAddress =
+                `${data.user.address}${data.user.city ? `, ${data.user.city}` : ''}${data.user.postalCode ? `, CP ${data.user.postalCode}` : ''}`;
+
+            addParagraph(
+                `D. ${data.club.presidentName}, mayor de edad, con D.N.I. nº ${data.club.presidentDni}, en calidad de presidente de la entidad denominada «${data.club.legalName}», con sede social en ${data.club.registeredAddress}, inscrita en ${data.club.registryName} como entidad de voluntariado (Sección ${registrySection} con el número ${data.club.registryNumber}, ${registryDate}).`
+            );
+            addParagraph(
+                `D. ${data.user.fullName}, con DNI ${data.user.dni} y con domicilio en ${volunteerAddress}.`
+            );
+            addParagraph(
+                'CONSENTIMIENTO TUTOR (sólo para menores de edad). D/Dña. ____________________________________ mayor de edad, con DNI __________________, y con domicilio en ____________________________________, de ____________________, provincia de ____________________, como Tutor/a de __________________________________, le autorizo a formar parte del voluntariado de ' +
+                data.club.legalName +
+                ', en las condiciones que marca el siguiente compromiso.'
+            );
+            addParagraph('Firma Tutor: ____________________________________', { after: 3 });
+
+            addParagraph('Primera. Compromisos del voluntario/a.', { bold: true, after: 1 });
+            addParagraph(
+                'Como voluntario/a se incorpora a este programa y se compromete a:',
+                { after: 1 }
+            );
+
+            const voluntaryClauses = [
+                `a) Desarrollar la labor que le sea encomendada como voluntario/a sin una dedicación periódica fija, pero con una cantidad anual mínima establecida en sus estatutos.`,
+                `b) Cumplir los compromisos adquiridos con ${data.club.legalName}, respetando sus fines y normativas.`,
+                `c) Guardar confidencialidad de la información recibida y conocida en el desarrollo de la actividad.`,
+                `d) Actuar de forma altruista diligente y solidaria, rechazando cualquier contraprestación material de personas que resulten beneficiadas o de otras relacionadas con su acción.`,
+                `e) Respetar los derechos de los beneficiarios de su actividad voluntaria.`,
+                `f) Participar en las tareas formativas previstas por la organización para el desarrollo de las funciones y actividades confiadas, así como las que con carácter permanente se precisen para mantener la calidad de los servicios que se presten.`,
+                `g) Respetar y cuidar los recursos materiales que pongan a su disposición la organización.`,
+                `i) No utilizar los medios, recursos, y el nombre de ${data.club.legalName} para fines particulares, ni representar al mismo salvo que expresamente sea autorizado para ello.`
+            ];
+            voluntaryClauses.forEach(clause => addParagraph(clause, { indent: 3, after: 0.8 }));
+
+            addParagraph('Segundo. Compromiso de la entidad.', { bold: true, after: 1 });
+            addParagraph('La entidad se compromete a:', { after: 1 });
+            const clubClauses = [
+                'a) Proporcionar al voluntario/a la información, formación, orientación, apoyo y medios materiales necesarios para el desempeño de las funciones asignadas, con carácter previo y permanente.',
+                'b) Asegurar al voluntario/a contra riesgos de accidente y responsabilidad civil derivados del ejercicio de su actividad voluntaria, de acuerdo con las disposiciones legales o reglamentarias de aplicación.',
+                'c) Compensar o facilitar los gastos, autorizados por la entidad, para el desarrollo de su actividad voluntaria en la misma, en particular el transporte y el avituallamiento considerados para la misma.',
+                'd) Facilitar al voluntario/a una acreditación identificativa de su condición de voluntario/a.',
+                'e) Expedir, tras solicitud expresa de los voluntarios, un certificado de los servicios prestados, así como la fecha, duración y naturaleza de los mismos.',
+                'f) Llevar un registro de altas y bajas del personal voluntario.'
+            ];
+            clubClauses.forEach(clause => addParagraph(clause, { indent: 3, after: 0.8 }));
+
+            addPage();
+
+            addParagraph('Tercero. Condiciones para el desarrollo de la tarea.', { bold: true, after: 1 });
+            addParagraph(
+                'Se manifiesta expresamente que la labor del voluntario/a será desarrollada de manera desinteresada y con carácter solidario, voluntaria, gratuita y libremente, sin existir causa de relación laboral, funcionarial o mercantil, o de una obligación personal o deber jurídico, sin retribución económica, y tras recibir la formación, si fuera obligatoria (general y/o específica), para la realización de la misma.'
+            );
+
+            addParagraph('Cuarto. Duración y Causas de resolución del acuerdo/compromiso.', { bold: true, after: 1 });
+            addParagraph(
+                'El presente compromiso finalizará el 30 de junio de ________. El compromiso permanecerá hasta que se incurra en las causas estatutarias o reglamentarias para la pérdida de esta condición o cuando el voluntario/a decida rescindirlo, para lo cual deberá comunicar a la otra parte su decisión de forma escrita y expresa. Cualquiera de las partes puede dejar sin efecto este acuerdo notificándolo con una antelación de quince días.'
+            );
+
+            addParagraph('Quinto. Tratamiento informático de los datos personales.', { bold: true, after: 1 });
+            addParagraph(
+                'CLÁUSULA PENDIENTE DE REVISIÓN JURÍDICA.',
+                { bold: true, after: 1, color: [190, 0, 0] }
+            );
+            addParagraph(
+                'En cumplimiento de lo dispuesto en la Ley Orgánica de 15/1999 de Protección de Datos de Carácter personal. Queda informado que sus datos personales junto con los obtenidos durante la vigencia de la colaboración pueden ser tratados informatizadamente y podrán ser cedidos a terceros por causas relacionadas con el correcto funcionamiento de las acciones de voluntariado que se desarrollan. Así mismo y de conformidad con dicha Ley, en cualquier momento puede ejercitar los derechos de acceso, rectificación, cancelación y oposición, previstos en la Ley, dirigiendo un escrito a la entidad.'
+            );
+
+            addParagraph('Y en prueba de conformidad, firma el presente documento en,', { after: 2 });
+            addParagraph(
+                `${data.club.signatureCity} a ____________________`,
+                { after: 5 }
+            );
+
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(fontSize);
+            const volunteerNameLines = doc.splitTextToSize(data.user.fullName, 63);
+            const presidentNameLines = doc.splitTextToSize(data.club.presidentName, 60);
+            ensureSpace(
+                23 + Math.min(
+                    Math.max(volunteerNameLines.length, presidentNameLines.length) * lineHeight,
+                    contentBottom
+                )
+            );
+            doc.text('El voluntario.', margin, y);
+            doc.text('Por la Entidad:', 135, y);
+            y += 18;
+            doc.line(margin, y, 78, y);
+            doc.line(135, y, 195, y);
+            y += 5;
+            const signatureNameLines = Math.max(
+                volunteerNameLines.length,
+                presidentNameLines.length
+            );
+            for (let line = 0; line < signatureNameLines; line++) {
+                ensureSpace(lineHeight);
+                if (volunteerNameLines[line]) {
+                    doc.text(volunteerNameLines[line], margin, y);
+                }
+                if (presidentNameLines[line]) {
+                    doc.text(presidentNameLines[line], 135, y);
+                }
+                y += lineHeight;
+            }
+
+            const pageCount = doc.getNumberOfPages();
+            for (let currentPage = 1; currentPage <= pageCount; currentPage++) {
+                doc.setPage(currentPage);
+                doc.setFontSize(8);
+                doc.setTextColor(100, 100, 100);
+                doc.text(`${currentPage} / ${pageCount}`, 195, pageHeight - 5, { align: 'right' });
+            }
+
+            doc.save(`Acuerdo_voluntariado_${username}.pdf`);
+            notify('Acuerdo generado correctamente.', 'success');
+        } catch (error) {
+            notify(error.message || 'No se pudo generar el acuerdo', 'error');
+        }
+    }
+
+    window.descargarAcuerdo = descargarAcuerdo;
 }
 
 function exportToExcel() {

@@ -131,3 +131,19 @@ Los runners HTTP y de concurrencia usados para la validacion se conservaron
 fuera del repositorio porque dependen de la configuracion, credenciales y
 fixtures del entorno local. Los resultados funcionales previos no sustituyen
 la verificacion del estado de una base destino antes de desplegar.
+
+## Bloque 5: acuerdo de voluntariado
+
+Aplicar después del bloque 4 y desplegar conjuntamente el backend y el
+frontend actualizados.
+
+1. Ejecutar una sola vez
+   `migracion_bloque5_acuerdo_voluntariado.sql`.
+   Añade los datos institucionales utilizados por el acuerdo sin duplicar
+   `city` ni `postal_code` de usuarios.
+2. Ejecutar `tests/pruebas_bloque5_acuerdo_voluntariado_rollback.sql` en una
+   única sesión y confirmar el `ROLLBACK`.
+3. Mantener desactivados los programadores opcionales durante el despliegue.
+4. Validar que líder y superadministrador pueden editar únicamente los datos
+   permitidos por su rol y que el acuerdo permanece bloqueado en producción
+   mientras la cláusula quinta esté pendiente de revisión jurídica.
