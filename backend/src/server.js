@@ -1030,6 +1030,8 @@ function respondUserRpcError(res, error, context, responseField = 'message') {
     '22P02': { status: 400, message: 'La solicitud no es válida' },
     '22001': { status: 400, message: 'La solicitud no es válida' },
     '22003': { status: 400, message: 'La solicitud no es válida' },
+    '22007': { status: 400, message: 'La fecha del formulario no es válida' },
+    '22008': { status: 400, message: 'La fecha del formulario no es válida' },
     '40001': { status: 409, message: 'La operación entró en conflicto; inténtalo de nuevo' },
     '40P01': { status: 409, message: 'La operación entró en conflicto; inténtalo de nuevo' },
     '42501': { status: 403, message: 'No tienes permisos para realizar esta acción' },
@@ -1050,6 +1052,129 @@ function respondUserRpcError(res, error, context, responseField = 'message') {
 
   return res.status(publicError.status).json({
     [responseField]: publicError.message
+  });
+}
+
+function formValidationError(message) {
+  return Object.assign(new Error(message), { code: 'FORM_VALIDATION' });
+}
+
+function parseFormInteger(value, field, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) {
+  let parsed;
+
+  if (typeof value === 'number') {
+    parsed = value;
+  } else if (typeof value === 'string' && /^\d+$/.test(value)) {
+    parsed = Number(value);
+  } else {
+    throw formValidationError(`${field} debe ser un número entero válido`);
+  }
+
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+    throw formValidationError(`${field} está fuera del rango permitido`);
+  }
+
+  return parsed;
+}
+
+function parseFormAmount(value, field) {
+  if (
+    (typeof value !== 'number' && typeof value !== 'string') ||
+    (typeof value === 'string' &&
+      !/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value))
+  ) {
+    throw formValidationError(`${field} debe ser un importe válido`);
+  }
+
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw formValidationError(`${field} debe ser un importe válido`);
+  }
+
+  return parsed;
+}
+
+function validateFormPeriod(year, month) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Madrid',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric'
+  }).formatToParts(new Date());
+  const current = Object.fromEntries(
+    parts
+      .filter(part => part.type !== 'literal')
+      .map(part => [part.type, Number(part.value)])
+  );
+  const isCurrentPeriod =
+    year === current.year && month === current.month - 1;
+  const isPreviousPeriod =
+    (year === current.year && month === current.month - 2) ||
+    (current.month === 1 && year === current.year - 1 && month === 11);
+
+  if (!isCurrentPeriod && !(isPreviousPeriod && current.day <= 5)) {
+    throw formValidationError(
+      'Solo se pueden guardar formularios del mes actual o del anterior hasta el día 5'
+    );
+  }
+}
+
+function validateFormDetailDate(value, year, month, field) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw formValidationError(`${field} debe tener una fecha válida`);
+  }
+
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.toISOString().slice(0, 10) !== value ||
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month
+  ) {
+    throw formValidationError(`${field} debe pertenecer al periodo del formulario`);
+  }
+
+  return value;
+}
+
+function normalizeFormDetails(items, field, year, month, type) {
+  const values = items === undefined ? [] : items;
+  if (!Array.isArray(values)) {
+    throw formValidationError(`${field} debe ser una lista`);
+  }
+
+  return values.map((item, index) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw formValidationError(`${field} contiene un elemento no válido`);
+    }
+
+    const position = `${field} (${index + 1})`;
+    const date = validateFormDetailDate(item.date, year, month, `${position}: fecha`);
+
+    if (type === 'displacement') {
+      if (
+        typeof item.locality !== 'string' || item.locality.trim() === '' ||
+        typeof item.place !== 'string' || item.place.trim() === ''
+      ) {
+        throw formValidationError(`${position}: localidad y equipo son obligatorios`);
+      }
+
+      return {
+        ...item,
+        date,
+        km: parseFormInteger(item.km, `${position}: kilómetros`)
+      };
+    }
+
+    if (typeof item.concept !== 'string' || item.concept.trim() === '') {
+      throw formValidationError(`${position}: concepto es obligatorio`);
+    }
+
+    return {
+      ...item,
+      date,
+      amount: parseFormAmount(item.amount, `${position}: importe`)
+    };
   });
 }
 
@@ -4159,23 +4284,29 @@ justificanteCaducadoAt: gasto.justificante_caducado_at || null
 });
 
 app.post('/api/formularios', requireAuthenticated, async (req, res) => {
-  const {
-    username,
-    year,
-    month,
-    asistencia,
-    desplazamientos,
-    gastosTransporte,
-    gastosDietas,
-    semanas,
-    completado,
-    residenceAddress,
-    residenceKm
-  } = req.body;
   const requester = req.requester || getRequesterIdentity(req);
 
   try {
-    if (!username) {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ message: 'Los datos del formulario no son válidos' });
+    }
+
+    const {
+      username,
+      year,
+      month,
+      asistencia,
+      desplazamientos,
+      gastosTransporte,
+      gastosDietas,
+      semanas,
+      completado,
+      residenceAddress,
+      residenceKm,
+      expectedUpdatedAt
+    } = req.body;
+
+    if (typeof username !== 'string' || username.trim() === '') {
       return res.status(400).json({ message: 'username es obligatorio' });
     }
 
@@ -4193,12 +4324,60 @@ app.post('/api/formularios', requireAuthenticated, async (req, res) => {
       }
     }
 
-    const parsedYear = parseInt(year);
-    const parsedMonth = parseInt(month);
+    const parsedYear = parseFormInteger(year, 'Año', { min: 1, max: 9999 });
+    const parsedMonth = parseFormInteger(month, 'Mes', { max: 11 });
+    if (!isManager) {
+      // La interfaz de responsables permite corregir periodos históricos.
+      validateFormPeriod(parsedYear, parsedMonth);
+    }
+
+    const parsedAttendance = parseFormInteger(asistencia, 'Asistencia');
+    const parsedWeeks = parseFormInteger(semanas, 'Semanas', { min: 1, max: 5 });
+    const parsedResidenceKm =
+      residenceKm === undefined ||
+      residenceKm === null ||
+      (typeof residenceKm === 'string' && residenceKm.trim() === '')
+        ? null
+        : parseFormInteger(residenceKm, 'Kilómetros de residencia');
+    if (
+      residenceAddress !== undefined &&
+      residenceAddress !== null &&
+      typeof residenceAddress !== 'string'
+    ) {
+      throw formValidationError('La dirección de residencia no es válida');
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(req.body, 'completado') &&
+      typeof completado !== 'boolean'
+    ) {
+      throw formValidationError('El estado del formulario no es válido');
+    }
+
+    let expectedVersion = null;
+    if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== null) {
+      if (
+        typeof expectedUpdatedAt !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(expectedUpdatedAt) ||
+        Number.isNaN(Date.parse(expectedUpdatedAt))
+      ) {
+        throw formValidationError('La versión del formulario no es válida');
+      }
+      expectedVersion = expectedUpdatedAt;
+    }
+
+    const normalizedDisplacements = normalizeFormDetails(
+      desplazamientos, 'Desplazamientos', parsedYear, parsedMonth, 'displacement'
+    );
+    const normalizedTransportExpenses = normalizeFormDetails(
+      gastosTransporte, 'Gastos de transporte', parsedYear, parsedMonth, 'expense'
+    );
+    const normalizedDietExpenses = normalizeFormDetails(
+      gastosDietas, 'Gastos de dietas', parsedYear, parsedMonth, 'expense'
+    );
 
     const { data: existingForm, error: existingFormError } = await supabase
       .from('formularios')
-      .select('id, asistencia, semanas, residence_address, residence_km, completado, completado_at, completado_by')
+      .select('id, asistencia, semanas, residence_address, residence_km, completado, completado_at, completado_by, updated_at')
       .eq('username', username)
       .eq('year', parsedYear)
       .eq('month', parsedMonth)
@@ -4253,7 +4432,8 @@ if (existingForm?.id) {
   gastosDietasAnteriores = data || [];
 }
 
-    const completionRequested = typeof completado === 'boolean';
+    const completionRequested =
+      Object.prototype.hasOwnProperty.call(req.body, 'completado');
     // Historial de correcciones: conservar el estado anterior
 const datosAnteriores = existingForm
   ? {
@@ -4267,16 +4447,15 @@ const datosAnteriores = existingForm
       gastos_dietas: gastosDietasAnteriores
     }
   : null;
-      let completedValue = completionRequested
-      ? completado
-      : (existingForm?.completado === true);
-    let completedAtValue = existingForm?.completado_at || null;
-    let completedByValue = existingForm?.completado_by || null;
+    const completedValue = completionRequested ? completado : false;
+    let completedAtValue = null;
+    let completedByValue = null;
 
-    let finalResidenceAddress = residenceAddress || null;
-    let finalResidenceKm = residenceKm !== undefined && residenceKm !== null && String(residenceKm).trim() !== ''
-      ? parseInt(residenceKm, 10)
-      : null;
+    let finalResidenceAddress =
+      typeof residenceAddress === 'string' && residenceAddress.trim() !== ''
+        ? residenceAddress.trim()
+        : null;
+    let finalResidenceKm = parsedResidenceKm;
 
     if (!finalResidenceAddress || finalResidenceKm === null || Number.isNaN(finalResidenceKm)) {
       const { data: userProfile, error: userProfileError } = await supabase
@@ -4297,21 +4476,16 @@ const datosAnteriores = existingForm
       }
     }
 
-    if (completedValue) {
-      if (completionRequested) {
-        completedAtValue = existingForm?.completado_at || new Date().toISOString();
-        completedByValue = existingForm?.completado_by || requester.username || username;
-      }
-    } else {
-      completedAtValue = null;
-      completedByValue = null;
+    if (completionRequested && completedValue) {
+      completedAtValue = existingForm?.completado_at || new Date().toISOString();
+      completedByValue = existingForm?.completado_by || requester.username || username;
     }
 
     const formularioData = {
       username,
       year: parsedYear,
       month: parsedMonth,
-      asistencia: parseInt(asistencia || 0),
+      asistencia: parsedAttendance,
       // La tabla formularios ya no es la fuente de verdad para desplazamientos.
       // Se gestionan en la tabla desplazamientos usando formulario_id.
       desplazamientos: [],
@@ -4319,21 +4493,23 @@ const datosAnteriores = existingForm
       gastos_transporte: [],
       // Los gastos de dietas se gestionan en la tabla gastos_dietas.
       gastos_dietas: [],
-      semanas: parseInt(semanas || 0),
+      semanas: parsedWeeks,
       residence_address: finalResidenceAddress,
       residence_km: finalResidenceKm,
       completado: completedValue,
       completado_at: completedAtValue,
       completado_by: completedByValue,
+      completion_requested: completionRequested,
+      expected_updated_at: expectedVersion,
       updated_at: new Date().toISOString()
     };
 
     // Guardado transaccional del formulario y su historial.
     const parametrosRPC = prepararDatosFormularioRPC({
       formularioData,
-      desplazamientos,
-      gastosTransporte,
-      gastosDietas,
+      desplazamientos: normalizedDisplacements,
+      gastosTransporte: normalizedTransportExpenses,
+      gastosDietas: normalizedDietExpenses,
       modificadoPor: requester.username
     });
 
@@ -4369,6 +4545,16 @@ const datosAnteriores = existingForm
       formulario: data
     });
   } catch (error) {
+    if (error?.code === 'FORM_VALIDATION') {
+      return res.status(400).json({ message: error.message });
+    }
+    if (error?.code === '40001') {
+      logSafeError('Conflicto de versión al guardar formulario:', error);
+      return res.status(409).json({
+        message: 'El formulario cambió desde que lo abriste. Tus cambios no se han guardado; permanecen en pantalla para que puedas copiarlos antes de actualizar.',
+        error: 'Conflicto al guardar'
+      });
+    }
     if (error?.code === 'P0002') {
       return respondUserRpcError(
         res,
@@ -4435,7 +4621,7 @@ const datosAnteriores = existingForm
     }
     if (
       [
-        '22023', '22P02', '22001', '22003', '23502',
+        '22023', '22P02', '22001', '22003', '22007', '22008', '23502',
         '40001', '40P01', '42501', '23503', '23514', '55000'
       ].includes(error?.code)
     ) {
@@ -4444,6 +4630,34 @@ const datosAnteriores = existingForm
         error,
         'Error al guardar formulario'
       );
+    }
+    if (
+      !error?.code &&
+      typeof req.body?.username === 'string' &&
+      typeof req.body?.expectedUpdatedAt === 'string'
+    ) {
+      try {
+        const { data: matchingVersion, error: versionCheckError } = await supabase
+          .from('formularios')
+          .select('id')
+          .eq('username', req.body.username)
+          .eq('year', Number(req.body.year))
+          .eq('month', Number(req.body.month))
+          .eq('updated_at', req.body.expectedUpdatedAt)
+          .maybeSingle();
+
+        if (!versionCheckError && !matchingVersion) {
+          logSafeError('Conflicto de versión confirmado tras un error sin SQLSTATE:', {
+            code: '40001'
+          });
+          return res.status(409).json({
+            message: 'El formulario cambió desde que lo abriste. No se pudo confirmar el guardado; tus cambios permanecen en pantalla para que puedas copiarlos antes de actualizar.',
+            error: 'Conflicto al guardar'
+          });
+        }
+      } catch (versionCheckFailure) {
+        logSafeError('No se pudo confirmar la versión tras un error de guardado:', versionCheckFailure);
+      }
     }
     logSafeError('❌ Error al guardar formulario:', error);
     res.status(500).json({ message: 'Error al guardar formulario', error: 'Error interno del servidor' });

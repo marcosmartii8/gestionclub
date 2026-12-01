@@ -71,6 +71,28 @@ de backend a INSERT directo.
 - No ejecutar respaldos SQL, propuestas, diagnosticos ni scripts de prueba
   HTTP/concurrencia guardados en Descargas como si fueran migraciones.
 
+## Bloque 3: formularios e historial
+
+Aplicar despues de las migraciones validadas de los bloques 1 y 2 y de
+`migracion_corregir_guardado_concurrente.sql`. La migracion sustituye las RPC
+instaladas de guardado y completado; su preflight aborta si sus definiciones,
+permisos o configuracion no coinciden con lo esperado.
+
+1. Detener el backend y los demas escritores; confirmar que no quedan
+   transacciones concurrentes.
+2. Aplicar una sola vez `migracion_bloque3_formularios_historial.sql`.
+3. Desplegar conjuntamente el backend y el frontend actualizados, que envian
+   y conservan la version del formulario.
+4. Ejecutar `tests/pruebas_bloque3_formularios_rollback.sql` en
+   GestDeVol-Pruebas y confirmar su resultado explicito y el `ROLLBACK`.
+5. Completar las pruebas funcionales y de concurrencia en GestDeVol-Pruebas.
+
+No ejecutar esta migracion durante escrituras concurrentes, ni volver a
+aplicarla sobre una base donde ya se haya instalado. El archivo de pruebas usa
+fixtures transaccionales y debe terminar siempre en `ROLLBACK`. Este orden
+documenta el despliegue validado en el entorno de pruebas; no autoriza su uso
+en produccion.
+
 ## Pruebas SQL
 
 `tests/pruebas_eliminacion_usuarios_rollback.sql` y

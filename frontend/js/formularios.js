@@ -1036,15 +1036,16 @@ if (!confirmed) {
 
             const formData = {
                 username: username,
-                year: parseInt(year),
-                month: parseInt(month),
-                asistencia: parseInt(document.getElementById('trainingAttendance').value || 0),
+                year: Number(year),
+                month: Number(month),
+                asistencia: document.getElementById('trainingAttendance').value,
                 desplazamientos: matches,
                 gastosTransporte: transportExpenses,
                 gastosDietas: dietExpenses,
-                semanas: parseInt(document.getElementById('weeksInMonth').value || 0),
+                semanas: document.getElementById('weeksInMonth').value,
                 residenceAddress: document.getElementById('residenceAddress').value.trim(),
                 residenceKm: document.getElementById('residenceKm').value,
+                expectedUpdatedAt: isEditMode ? currentEditFormData?.updated_at ?? null : null,
                 clubCode: document.getElementById('clubCode').value
             };
 
@@ -1065,7 +1066,15 @@ if (!confirmed) {
                     generateDataTable();
                 } else {
                     if (handleAuthFailure(response)) return;
-                    alert('Error al guardar el formulario');
+                    let errorData = {};
+                    try {
+                        errorData = await response.json();
+                    } catch (_) {
+                        errorData = {};
+                    }
+                    alert(response.status === 409
+                        ? (errorData.message || 'El formulario cambió desde que lo abriste. Tus cambios siguen en pantalla; cópialos antes de actualizar.')
+                        : (errorData.message || 'Error al guardar el formulario'));
                 }
             } catch (error) {
                 console.error('Error guardando formulario:', error);

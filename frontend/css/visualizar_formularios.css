@@ -530,6 +530,72 @@ body {
     letter-spacing: 0.3px;
 }
 
+.corrections-history-control {
+    margin: 0 0 16px;
+    text-align: right;
+}
+
+.corrections-history {
+    margin-bottom: 24px;
+    padding: 20px 24px;
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+}
+
+.corrections-history-header,
+.correction-history-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.corrections-history-header h3 {
+    margin: 0;
+    color: #004d40;
+}
+
+.corrections-history-list {
+    display: grid;
+    gap: 14px;
+    margin-top: 18px;
+}
+
+.correction-history-item {
+    padding: 16px;
+    border: 1px solid #d5e0ed;
+    border-radius: 10px;
+}
+
+.correction-history-item h4 {
+    margin: 0 0 8px;
+    color: #004d40;
+}
+
+.correction-history-meta {
+    margin: 0 0 14px;
+    color: #546e7a;
+}
+
+.correction-history-comparison {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+}
+
+.correction-history-comparison pre {
+    overflow: auto;
+    max-height: 280px;
+    margin: 6px 0 0;
+    padding: 12px;
+    border-radius: 8px;
+    background: #f5f7f8;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 .filter-group {
     display: flex;
     flex-wrap: wrap;
@@ -1144,5 +1210,13 @@ table tr:hover td {
     #forms-table tr.mobile-full-row td::before {
         content: '';
         display: none;
+    }
+
+    .correction-history-comparison {
+        grid-template-columns: 1fr;
+    }
+
+    .corrections-history {
+        padding: 14px;
     }
 }

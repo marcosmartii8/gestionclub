@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Visualizar Formularios</title>
-    <link rel="stylesheet" href="css/visualizar_formularios.css?v=20260723a">
+    <link rel="stylesheet" href="css/visualizar_formularios.css?v=20260904b">
     <script src="js/deployment-config.js"></script>
 </head>
 <body>
@@ -149,6 +149,28 @@
 </button>
         </div>
 
+        <div id="corrections-history-control" class="corrections-history-control" hidden>
+            <button type="button" class="button-filter" onclick="toggleCorrectionsHistory()">
+                Revisar correcciones
+            </button>
+        </div>
+
+        <section id="corrections-history" class="corrections-history" hidden aria-labelledby="corrections-history-title">
+            <div class="corrections-history-header">
+                <h3 id="corrections-history-title">Historial de correcciones</h3>
+                <div>
+                    <label for="corrections-history-state">Estado:</label>
+                    <select id="corrections-history-state" onchange="loadCorrectionHistory()">
+                        <option value="pendiente">Pendientes</option>
+                        <option value="all">Todas</option>
+                        <option value="revisada">Revisadas</option>
+                    </select>
+                    <button type="button" class="button-filter" onclick="loadCorrectionHistory()">Actualizar</button>
+                </div>
+            </div>
+            <div id="corrections-history-list" class="corrections-history-list" role="status" aria-live="polite"></div>
+        </section>
+
         <div class="table-wrapper">
             <table id="forms-table">
                 <thead>
@@ -176,6 +198,6 @@
     <script src="js/auth-utils.js?v=20260723a"></script>
     <script src="js/supabase-client.js?v=20260904b"></script>
     <script src="js/club-themes.js?v=20260723a"></script>
-    <script src="js/visualizar_formularios.js?v=20260904a"></script>
+    <script src="js/visualizar_formularios.js?v=20260904b"></script>
 </body>
 </html>

@@ -14,7 +14,7 @@
         fecha: d.date || null,
         localidad: d.locality || '',
         lugar: d.place || '',
-        km: Number(d.km || 0)
+        km: d.km
       })),
 
     p_gastos_transporte: (gastosTransporte || [])
@@ -23,7 +23,7 @@
     id: g.id || null,
     fecha: g.date || null,
     concepto: g.concept || '',
-    importe: Number(g.amount || 0),
+    importe: g.amount,
     archivo: g.fileUrl || g.url || null
 })),
 
@@ -33,7 +33,7 @@
     id: g.id || null,
     fecha: g.date || null,
     concepto: g.concept || '',
-    importe: Number(g.amount || 0),
+    importe: g.amount,
     archivo: g.fileUrl || g.url || null
 })),
 

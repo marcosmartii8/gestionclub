@@ -97,6 +97,7 @@ async function abrirJustificanteSeguro(categoria, gastoId) {
         let trackerLoadedOnce = false;
         let latestPendingReminder = null;
         let pendingReminderModalOpen = false;
+        let currentEditingFormUpdatedAt = null;
 
         function applyMobileFormsTableLabels() {
             const table = document.getElementById('forms-table');
@@ -822,7 +823,136 @@ async function abrirJustificanteSeguro(categoria, gastoId) {
             });
         }
 
+        function correctionJsonText(value) {
+            if (value === null || value === undefined) {
+                return 'Sin datos disponibles';
+            }
+            return JSON.stringify(value, null, 2);
+        }
+
+        async function loadCorrectionHistory() {
+            const list = document.getElementById('corrections-history-list');
+            const state = document.getElementById('corrections-history-state')?.value || 'pendiente';
+            if (!list) return;
+
+            list.textContent = 'Cargando historial...';
+            try {
+                const query = state === 'all' ? '' : `?estado=${encodeURIComponent(state)}`;
+                const response = await fetch(`/api/formularios/historial${query}`, {
+                    headers: getAuthHeaders()
+                });
+
+                if (!response.ok) {
+                    if (handleAuthFailure(response)) return;
+                    throw new Error(`Error HTTP ${response.status}`);
+                }
+
+                const corrections = await response.json();
+                if (!Array.isArray(corrections)) {
+                    throw new Error('Respuesta no válida del historial');
+                }
+
+                list.replaceChildren();
+                if (corrections.length === 0) {
+                    list.textContent = 'No hay correcciones para el estado seleccionado.';
+                    return;
+                }
+
+                corrections.forEach((correction) => {
+                    const card = document.createElement('article');
+                    card.className = 'correction-history-item';
+
+                    const title = document.createElement('h4');
+                    const month = Number(correction.month);
+                    const period = Number.isInteger(month) && month >= 0 && month < 12
+                        ? `${monthNames[month]} ${correction.year}`
+                        : 'Periodo no disponible';
+                    title.textContent = `${correction.full_name || correction.username} — ${period}`;
+
+                    const meta = document.createElement('p');
+                    meta.className = 'correction-history-meta';
+                    const status = correction.estado === 'revisada' ? 'Revisada' : 'Pendiente';
+                    const date = correction.fecha
+                        ? new Date(correction.fecha).toLocaleString('es-ES')
+                        : 'Fecha no disponible';
+                    meta.textContent = `Fecha: ${date} · Estado: ${status} · Modificado por: ${correction.modificado_por || 'No disponible'}`;
+
+                    const comparison = document.createElement('div');
+                    comparison.className = 'correction-history-comparison';
+                    for (const [label, value] of [
+                        ['Datos anteriores', correction.datos_anteriores],
+                        ['Datos nuevos', correction.datos_nuevos]
+                    ]) {
+                        const column = document.createElement('div');
+                        const heading = document.createElement('strong');
+                        heading.textContent = label;
+                        const content = document.createElement('pre');
+                        content.textContent = correctionJsonText(value);
+                        column.append(heading, content);
+                        comparison.appendChild(column);
+                    }
+
+                    card.append(title, meta, comparison);
+                    if (correction.estado === 'pendiente') {
+                        const reviewButton = document.createElement('button');
+                        reviewButton.type = 'button';
+                        reviewButton.className = 'button-filter';
+                        reviewButton.textContent = 'Marcar como revisada';
+                        reviewButton.addEventListener('click', () => markCorrectionReviewed(correction.id));
+                        card.appendChild(reviewButton);
+                    }
+                    list.appendChild(card);
+                });
+            } catch (error) {
+                console.error('Error cargando historial de correcciones:', error);
+                list.textContent = 'No se pudo cargar el historial de correcciones.';
+                notify('No se pudo cargar el historial de correcciones.', 'error');
+            }
+        }
+
+        async function markCorrectionReviewed(id) {
+            try {
+                const response = await fetch(
+                    `/api/formularios/historial/${encodeURIComponent(id)}/revisar`,
+                    {
+                        method: 'PATCH',
+                        headers: getAuthHeaders()
+                    }
+                );
+                if (!response.ok) {
+                    if (handleAuthFailure(response)) return;
+                    let errorData = {};
+                    try {
+                        errorData = await response.json();
+                    } catch (_) {
+                        errorData = {};
+                    }
+                    notify(errorData.message || 'No se pudo marcar la corrección como revisada.', 'error');
+                    return;
+                }
+
+                notify('Corrección marcada como revisada.', 'success');
+                await loadCorrectionHistory();
+            } catch (error) {
+                console.error('Error marcando corrección como revisada:', error);
+                notify('No se pudo marcar la corrección como revisada.', 'error');
+            }
+        }
+
+        function toggleCorrectionsHistory() {
+            const section = document.getElementById('corrections-history');
+            if (!section) return;
+            section.hidden = !section.hidden;
+            if (!section.hidden) {
+                loadCorrectionHistory();
+            }
+        }
+
+        window.loadCorrectionHistory = loadCorrectionHistory;
+        window.toggleCorrectionsHistory = toggleCorrectionsHistory;
+
         async function editForm(formUser, year, month) {
+            currentEditingFormUpdatedAt = null;
             try {
                 const response = await fetch(`/api/formularios/${formUser}`, {
                     headers: getAuthHeaders()
@@ -838,6 +968,7 @@ async function abrirJustificanteSeguro(categoria, gastoId) {
                 let formData = formularios.find(f => f.year === year && f.month === month);
 
                 if (formData) {
+                    currentEditingFormUpdatedAt = formData.updated_at || null;
                     // Normalizar campos para compatibilidad
                     formData = {
                         ...formData,
@@ -1103,7 +1234,7 @@ observadorEconomico.observe(editorEconomico, { childList: true });
     id: div.dataset.expenseId || null,
     date: inputs[0].value,
     concept: inputs[1].value,
-    amount: parseFloat(inputs[2].value)
+    amount: inputs[2].value
 };
                     const fileInput = div.querySelector('input[type="file"]');
                     if (fileInput && fileInput.files && fileInput.files[0]) {
@@ -1148,7 +1279,7 @@ observadorEconomico.observe(editorEconomico, { childList: true });
     id: div.dataset.expenseId || null,
     date: inputs[0].value,
     concept: inputs[1].value,
-    amount: parseFloat(inputs[2].value)
+    amount: inputs[2].value
 };
                     const fileInput = div.querySelector('input[type="file"]');
                     if (fileInput && fileInput.files && fileInput.files[0]) {
@@ -1186,15 +1317,16 @@ observadorEconomico.observe(editorEconomico, { childList: true });
 
                 const updatedFormData = {
                     username: formUser,
-                    year: parseInt(year),
-                    month: parseInt(month),
-                    asistencia: parseInt(document.getElementById('edit-trainingAttendance').value) || 0,
+                    year: Number(year),
+                    month: Number(month),
+                    asistencia: document.getElementById('edit-trainingAttendance').value,
                     residenceAddress: document.getElementById('edit-residenceAddress').value.trim(),
                     residenceKm: document.getElementById('edit-residenceKm').value,
                     desplazamientos: matches,
                     gastosTransporte: transportExpenses,
                     gastosDietas: dietExpenses,
-                    semanas: parseInt(document.getElementById('edit-weeksInMonth').value) || 4
+                    semanas: document.getElementById('edit-weeksInMonth').value,
+                    expectedUpdatedAt: currentEditingFormUpdatedAt
                 };
 
                 console.log('💾 Guardando formulario editado:', updatedFormData);
@@ -1219,7 +1351,9 @@ observadorEconomico.observe(editorEconomico, { childList: true });
                         errorData = {};
                     }
                     console.error('Error del servidor:', errorData);
-                    notify('Error al actualizar el formulario: ' + (errorData.message || 'Error desconocido'), 'error');
+                    notify(response.status === 409
+                        ? (errorData.message || 'El formulario cambió desde que lo abriste. Tus cambios siguen en pantalla; cópialos antes de actualizar.')
+                        : ('Error al actualizar el formulario: ' + (errorData.message || 'Error desconocido')), 'error');
                     saveButton.textContent = originalText;
                     saveButton.disabled = false;
                 }
@@ -1239,6 +1373,7 @@ observadorEconomico.observe(editorEconomico, { childList: true });
             if (modal) {
                 modal.remove();
             }
+            currentEditingFormUpdatedAt = null;
         }
 
         async function deleteForm(formUser, year, month) {
@@ -1375,11 +1510,15 @@ async function initializePage() {
     document.getElementById('forms-table-body').innerHTML = '';
 
     const zipButton = document.getElementById('download-tickets-zip');
+    const correctionsHistoryControl = document.getElementById('corrections-history-control');
     const role = String(currentUserData?.role || '').toLowerCase().trim();
     const esResponsable = ['lider', 'administrador'].includes(role);
 
     if (zipButton) {
         zipButton.disabled = !esResponsable;
+    }
+    if (correctionsHistoryControl) {
+        correctionsHistoryControl.hidden = !esResponsable;
     }
 }
 
