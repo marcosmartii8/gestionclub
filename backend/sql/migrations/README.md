@@ -93,6 +93,32 @@ fixtures transaccionales y debe terminar siempre en `ROLLBACK`. Este orden
 documenta el despliegue validado en el entorno de pruebas; no autoriza su uso
 en produccion.
 
+## Bloque 4: justificantes y huérfanos
+
+Aplicar después de las migraciones validadas del bloque 3 y de desplegar
+conjuntamente el backend y el frontend actualizados.
+
+1. Mantener desactivados los programadores opcionales.
+2. Ejecutar una sola vez
+   `migracion_bloque4_justificantes_huerfanos.sql`.
+   La migración crea el seguimiento persistente, instala los triggers de
+   referencia y sustituye las RPC de caducidad y eliminación de formularios
+   por definiciones que usan `configuracion_storage_segura`.
+3. Ejecutar `tests/pruebas_bloque4_justificantes_rollback.sql` en una única
+   sesión y confirmar el `ROLLBACK`.
+4. Reiniciar el backend con el programador diario habilitado solo si procede
+   para el entorno.
+
+RPC sustituidas en el bloque 4:
+
+- `registrar_caducidad_justificante(text,bigint,text,text)`
+- `eliminar_formulario_seguro(bigint)`
+
+La migración conserva el periodo de caducidad de tres meses, el periodo de
+gracia de 24 horas para archivos pendientes y las comprobaciones de rutas,
+permisos, referencias y concurrencia. No concede privilegios DELETE adicionales
+a `service_role`.
+
 ## Pruebas SQL
 
 `tests/pruebas_eliminacion_usuarios_rollback.sql` y

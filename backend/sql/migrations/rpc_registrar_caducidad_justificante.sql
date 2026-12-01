@@ -15,6 +15,7 @@ DECLARE
     v_archivo TEXT;
     v_fecha_actual DATE;
 v_ruta_esperada TEXT;
+    v_storage_origin TEXT;
 BEGIN
     -- Coordinar la caducidad con el guardado de formularios
     PERFORM pg_catalog.pg_advisory_xact_lock(
@@ -23,6 +24,14 @@ BEGIN
 
     v_fecha_actual :=
         (NOW() AT TIME ZONE 'Europe/Madrid')::DATE;
+
+    SELECT s.origen_publico INTO v_storage_origin
+    FROM public.configuracion_storage_segura s
+    WHERE s.bucket = 'formularios-archivos';
+
+    IF v_storage_origin IS NULL THEN
+        RETURN FALSE;
+    END IF;
 
     IF p_categoria IS NULL
        OR p_categoria NOT IN ('transporte', 'dietas') THEN
@@ -126,7 +135,7 @@ BEGIN
 
     -- Validar el dominio exacto de Supabase
     IF v_archivo IS DISTINCT FROM (
-        'https://emmhwmlnetmjrxuslicd.supabase.co' ||
+        v_storage_origin ||
         '/storage/v1/object/public/formularios-archivos/' ||
         p_storage_path
     ) THEN

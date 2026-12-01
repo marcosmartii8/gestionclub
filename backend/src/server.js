@@ -478,6 +478,14 @@ async function processTicketDeletionQueue() {
 
         updateData.eliminado_at = new Date().toISOString();
 
+        await supabase
+          .from('archivos_justificantes_pendientes')
+          .update({
+            estado: 'eliminado',
+            updated_at: new Date().toISOString()
+          })
+          .eq('storage_path', path);
+
         console.log(
           `[Caducidad] Archivo eliminado. Cola #${item.id}`
         );
@@ -690,6 +698,22 @@ async function runTicketCleanup() {
   if (ticketCleanupRunning) return;
 
   ticketCleanupRunning = true;
+
+  try {
+    const { data: reconciliation, error: reconciliationError } =
+      await supabase.rpc('reconciliar_justificantes_huerfanos');
+
+    if (reconciliationError) throw reconciliationError;
+
+    if (reconciliation?.estado !== 'OK') {
+      throw new Error('RECONCILIACION_JUSTIFICANTES_NO_COMPLETADA');
+    }
+  } catch (error) {
+    logSafeError(
+      '[Huérfanos] Error reconciliando justificantes:',
+      error
+    );
+  }
 
   try {
     await cleanupExpiredTicketFiles();
@@ -3219,18 +3243,75 @@ app.post(
       const fileName = `${fileStem}_${uniquePart}.${extension}`;
       const filePath = `${storageFolder}/${fileName}`;
 
-      const { error: uploadError } = await supabase.storage
-        .from(TICKET_BUCKET)
-        .upload(filePath, req.file.buffer, {
-          contentType: req.file.mimetype,
-          cacheControl: '3600',
-          upsert: false
+      const { data: registered, error: registerError } =
+        await supabase.rpc('registrar_justificante_pendiente', {
+          p_actor: requester.username,
+          p_propietario: targetUser.username,
+          p_storage_path: filePath,
+          p_categoria: storageCategory,
+          p_year: year,
+          p_month: month
         });
 
+      if (
+        registerError ||
+        registered?.estado !== 'REGISTRADO'
+      ) {
+        if (registerError) {
+          logSafeError(
+            'Error registrando justificante pendiente:',
+            registerError
+          );
+        }
+        return res.status(403).json({
+          message: 'No se pudo autorizar la subida del justificante'
+        });
+      }
+
+      let uploadError = null;
+
+      try {
+        const uploadResult = await supabase.storage
+          .from(TICKET_BUCKET)
+          .upload(filePath, req.file.buffer, {
+            contentType: req.file.mimetype,
+            cacheControl: '3600',
+            upsert: false
+          });
+
+        uploadError = uploadResult.error;
+      } catch (error) {
+        uploadError = error;
+      }
+
       if (uploadError) {
+        await supabase.rpc('marcar_justificante_subida_incierta', {
+          p_storage_path: filePath
+        });
+
         logSafeError('Error subiendo justificante a Storage:', uploadError);
         return res.status(500).json({
           message: 'Error al subir el archivo'
+        });
+      }
+
+      const { data: uploaded, error: uploadedError } =
+        await supabase.rpc('marcar_justificante_subido', {
+          p_storage_path: filePath
+        });
+
+      if (uploadedError || uploaded?.estado !== 'SUBIDO') {
+        if (uploadedError) {
+          logSafeError(
+            'Error confirmando justificante subido:',
+            uploadedError
+          );
+        }
+        await supabase.rpc('marcar_justificante_subida_incierta', {
+          p_storage_path: filePath
+        });
+        return res.status(500).json({
+          message: 'No se pudo confirmar la subida del archivo'
         });
       }
 

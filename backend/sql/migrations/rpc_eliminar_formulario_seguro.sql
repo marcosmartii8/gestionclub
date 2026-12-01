@@ -9,6 +9,7 @@ AS $function$
 DECLARE
     v_ruta_esperada TEXT;
     v_archivos JSONB;
+    v_storage_origin TEXT;
 BEGIN
     -- Coordinar con el guardado y la caducidad.
     PERFORM pg_catalog.pg_advisory_xact_lock(20261125, 1);
@@ -37,6 +38,14 @@ BEGIN
 
     IF v_ruta_esperada IS NULL THEN
         RAISE EXCEPTION 'No se ha identificado al propietario';
+    END IF;
+
+    SELECT s.origen_publico INTO v_storage_origin
+    FROM public.configuracion_storage_segura s
+    WHERE s.bucket = 'formularios-archivos';
+
+    IF v_storage_origin IS NULL THEN
+        RAISE EXCEPTION 'Falta el origen Storage configurado';
     END IF;
 
     -- Evitar rutas ambiguas entre clubes y usuarios.
@@ -99,7 +108,7 @@ BEGIN
     WHERE g.archivo IS NOT NULL
 
     AND g.archivo ~ (
-        '^https://emmhwmlnetmjrxuslicd[.]supabase[.]co' ||
+        '^' || pg_catalog.replace(v_storage_origin, '.', '[.]') ||
         '/storage/v1/object/public/formularios-archivos/' ||
         v_ruta_esperada ||
         g.categoria ||

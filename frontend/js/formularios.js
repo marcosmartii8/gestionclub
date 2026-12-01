@@ -971,7 +971,7 @@ if (!confirmed) {
                             );
                             fileUrl = uploadResult.url;
                         } catch (e) {
-                            alert('Error subiendo archivo de transporte: ' + e.message);
+                            throw new Error('Error subiendo archivo de transporte: ' + e.message);
                         }
                     } else if (previousExpense && (previousExpense.fileUrl || previousExpense.url || previousExpense.file)) {
                         fileUrl = previousExpense.fileUrl || previousExpense.url || (typeof previousExpense.file === 'string' ? previousExpense.file : previousExpense.file?.url);
@@ -1012,7 +1012,7 @@ if (!confirmed) {
                             );
                             fileUrl = uploadResult.url;
                         } catch (e) {
-                            alert('Error subiendo archivo de dieta: ' + e.message);
+                            throw new Error('Error subiendo archivo de dieta: ' + e.message);
                         }
                     } else if (previousExpense && (previousExpense.fileUrl || previousExpense.url || previousExpense.file)) {
                         fileUrl = previousExpense.fileUrl || previousExpense.url || (typeof previousExpense.file === 'string' ? previousExpense.file : previousExpense.file?.url);

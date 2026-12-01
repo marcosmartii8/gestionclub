@@ -1259,7 +1259,7 @@ observadorEconomico.observe(editorEconomico, { childList: true });
                                 expense.url = uploadResult.url;
                             }
                         } catch (e) {
-                            notify('Error subiendo archivo de transporte: ' + e.message, 'error');
+                            throw new Error('Error subiendo archivo de transporte: ' + e.message);
                         }
                     } else if (existingFile) {
                         // Guardar la URL anterior en todos los campos posibles
@@ -1304,7 +1304,7 @@ observadorEconomico.observe(editorEconomico, { childList: true });
                                 expense.url = uploadResult.url;
                             }
                         } catch (e) {
-                            notify('Error subiendo archivo de dietas: ' + e.message, 'error');
+                            throw new Error('Error subiendo archivo de dietas: ' + e.message);
                         }
                     } else if (existingFile) {
                         // Guardar la URL anterior en todos los campos posibles
