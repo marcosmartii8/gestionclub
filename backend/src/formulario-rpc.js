@@ -20,20 +20,22 @@
     p_gastos_transporte: (gastosTransporte || [])
       .filter(g => g && (g.date || g.concept || g.amount || g.fileUrl || g.url))
       .map(g => ({
-        fecha: g.date || null,
-        concepto: g.concept || '',
-        importe: Number(g.amount || 0),
-        archivo: g.fileUrl || g.url || null
-      })),
+    id: g.id || null,
+    fecha: g.date || null,
+    concepto: g.concept || '',
+    importe: Number(g.amount || 0),
+    archivo: g.fileUrl || g.url || null
+})),
 
     p_gastos_dietas: (gastosDietas || [])
       .filter(g => g && (g.date || g.concept || g.amount || g.fileUrl || g.url))
       .map(g => ({
-        fecha: g.date || null,
-        concepto: g.concept || '',
-        importe: Number(g.amount || 0),
-        archivo: g.fileUrl || g.url || null
-      })),
+    id: g.id || null,
+    fecha: g.date || null,
+    concepto: g.concept || '',
+    importe: Number(g.amount || 0),
+    archivo: g.fileUrl || g.url || null
+})),
 
     p_modificado_por: modificadoPor
   };

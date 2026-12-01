@@ -561,7 +561,9 @@ async function abrirJustificanteSeguro(categoria, gastoId) {
                                 let fileUrl = expense.url || expense.fileUrl || (typeof expense.file === 'string' ? expense.file : (expense.file && expense.file.url)) || null;
                                 let fileType = expense.type || (expense.file && typeof expense.file === 'object' ? expense.file.type : '');
                                 let fileIcon = fileType?.includes('pdf') ? '📄' : '🖼️';
-                                let fileLink = '';
+                                let fileLink = expense.justificanteCaducadoAt
+    ? '<br><span style="color:#888;">Justificante eliminado por caducidad</span>'
+    : '<br><span style="color:#888;">Sin justificante</span>';
                                 if (fileUrl && expense.id) {
     fileLink = `<br><a href="#" onclick="abrirJustificanteSeguro('transporte', '${expense.id}'); return false;" style="color: #0288d1;">${fileIcon} Ver archivo</a>`;
 }
@@ -583,7 +585,9 @@ async function abrirJustificanteSeguro(categoria, gastoId) {
                                 let fileUrl = expense.url || expense.fileUrl || (typeof expense.file === 'string' ? expense.file : (expense.file && expense.file.url)) || null;
                                 let fileType = expense.type || (expense.file && typeof expense.file === 'object' ? expense.file.type : '');
                                 let fileIcon = fileType?.includes('pdf') ? '📄' : '🖼️';
-                                let fileLink = '';
+                                let fileLink = expense.justificanteCaducadoAt
+    ? '<br><span style="color:#888;">Justificante eliminado por caducidad</span>'
+    : '<br><span style="color:#888;">Sin justificante</span>';
                                 if (fileUrl && expense.id) {
     fileLink = `<br><a href="#" onclick="abrirJustificanteSeguro('dietas', '${expense.id}'); return false;" style="color: #f57c00;">${fileIcon} Ver archivo</a>`;
 }
@@ -678,7 +682,9 @@ async function abrirJustificanteSeguro(categoria, gastoId) {
                             let fileUrl = expense.url || expense.fileUrl || (typeof expense.file === 'string' ? expense.file : (expense.file && expense.file.url)) || null;
                             let fileType = expense.type || (expense.file && typeof expense.file === 'object' ? expense.file.type : '');
                             let fileIcon = fileType?.includes('pdf') ? '📄' : '🖼️';
-                            let fileLink = '';
+                            let fileLink = expense.justificanteCaducadoAt
+    ? '<br><span style="color:#888;">Justificante eliminado por caducidad</span>'
+    : '<br><span style="color:#888;">Sin justificante</span>';
                             if (fileUrl && expense.id) {
     fileLink = `<br><a href="#" onclick="abrirJustificanteSeguro('transporte', '${expense.id}'); return false;" style="color: #0288d1;">${fileIcon} Ver archivo</a>`;
 }
@@ -698,7 +704,9 @@ async function abrirJustificanteSeguro(categoria, gastoId) {
                             let fileUrl = expense.url || expense.fileUrl || (typeof expense.file === 'string' ? expense.file : (expense.file && expense.file.url)) || null;
                             let fileType = expense.type || (expense.file && typeof expense.file === 'object' ? expense.file.type : '');
                             let fileIcon = fileType?.includes('pdf') ? '📄' : '🖼️';
-                            let fileLink = '';
+                            let fileLink = expense.justificanteCaducadoAt
+    ? '<br><span style="color:#888;">Justificante eliminado por caducidad</span>'
+    : '<br><span style="color:#888;">Sin justificante</span>';
                             if (fileUrl && expense.id) {
     fileLink = `<br><a href="#" onclick="abrirJustificanteSeguro('dietas', '${expense.id}'); return false;" style="color: #f57c00;">${fileIcon} Ver archivo</a>`;
 }
@@ -893,7 +901,7 @@ window.nextDietExpenseIndex = window.existingFilesData.diet.length;
                                     let fileUrl = expense.url || expense.fileUrl || (expense.file ? (typeof expense.file === 'string' ? expense.file : expense.file.url) : null);
                                     let fileName = fileUrl ? fileUrl.split('/').pop() : '';
                                     return `
-                                    <div id="transport-expense-${index}" style="border: 1px solid #ddd; padding: 10px; margin-bottom: 10px; border-radius: 5px;" data-file-index="${index}">
+                                    <div id="transport-expense-${index}" style="border: 1px solid #ddd; padding: 10px; margin-bottom: 10px; border-radius: 5px;" data-file-index="${index}" data-expense-id="${expense.id ?? ''}">
                                         <label>Fecha:</label>
                                         <input type="date" value="${expense.date}">
                                         <label>Concepto:</label>
@@ -904,7 +912,9 @@ window.nextDietExpenseIndex = window.existingFilesData.diet.length;
                                         <input type="file" accept="image/*,application/pdf">
                                         ${fileUrl && expense.id
     ? `<a href="#" onclick="abrirJustificanteSeguro('transporte', '${expense.id}'); return false;" style="color:#0288d1;">Ver archivo actual</a>`
-    : '<span style="color:#888;">No hay archivo disponible</span>'}
+    : expense.justificanteCaducadoAt
+    ? '<span style="color:#888;">Justificante eliminado por caducidad</span>'
+    : '<span style="color:#888;">Sin justificante</span>'}
                                         <button type="button" onclick="removeElement('transport-expense-${index}')">Eliminar</button>
                                     </div>
                                     `;
@@ -917,7 +927,7 @@ window.nextDietExpenseIndex = window.existingFilesData.diet.length;
                                     let fileUrl = expense.url || expense.fileUrl || (expense.file ? (typeof expense.file === 'string' ? expense.file : expense.file.url) : null);
                                     let fileName = fileUrl ? fileUrl.split('/').pop() : '';
                                     return `
-                                    <div id="diet-expense-${index}" style="border: 1px solid #ddd; padding: 10px; margin-bottom: 10px; border-radius: 5px;" data-file-index="${index}">
+                                    <div id="diet-expense-${index}" style="border: 1px solid #ddd; padding: 10px; margin-bottom: 10px; border-radius: 5px;" data-file-index="${index}" data-expense-id="${expense.id ?? ''}">
                                         <label>Fecha:</label>
                                         <input type="date" value="${expense.date}">
                                         <label>Concepto:</label>
@@ -928,7 +938,9 @@ window.nextDietExpenseIndex = window.existingFilesData.diet.length;
                                         <input type="file" accept="image/*,application/pdf">
                                         ${fileUrl && expense.id
     ? `<a href="#" onclick="abrirJustificanteSeguro('dietas', '${expense.id}'); return false;" style="color:#f57c00;">Ver archivo actual</a>`
-    : '<span style="color:#888;">No hay archivo disponible</span>'}
+    : expense.justificanteCaducadoAt
+    ? '<span style="color:#888;">Justificante eliminado por caducidad</span>'
+    : '<span style="color:#888;">Sin justificante</span>'}
                                         <button type="button" onclick="removeElement('diet-expense-${index}')">Eliminar</button>
                                     </div>
                                     `;
@@ -1088,10 +1100,11 @@ observadorEconomico.observe(editorEconomico, { childList: true });
                     const existingFile = window.existingFilesData?.transport?.[fileIndex] || null;
                     const inputs = div.querySelectorAll('input[type="date"], input[type="text"], input[type="number"]');
                     const expense = {
-                        date: inputs[0].value,
-                        concept: inputs[1].value,
-                        amount: parseFloat(inputs[2].value)
-                    };
+    id: div.dataset.expenseId || null,
+    date: inputs[0].value,
+    concept: inputs[1].value,
+    amount: parseFloat(inputs[2].value)
+};
                     const fileInput = div.querySelector('input[type="file"]');
                     if (fileInput && fileInput.files && fileInput.files[0]) {
                         // Subir archivo nuevo a Supabase
@@ -1132,10 +1145,11 @@ observadorEconomico.observe(editorEconomico, { childList: true });
                     const existingFile = window.existingFilesData?.diet?.[fileIndex] || null;
                     const inputs = div.querySelectorAll('input[type="date"], input[type="text"], input[type="number"]');
                     const expense = {
-                        date: inputs[0].value,
-                        concept: inputs[1].value,
-                        amount: parseFloat(inputs[2].value)
-                    };
+    id: div.dataset.expenseId || null,
+    date: inputs[0].value,
+    concept: inputs[1].value,
+    amount: parseFloat(inputs[2].value)
+};
                     const fileInput = div.querySelector('input[type="file"]');
                     if (fileInput && fileInput.files && fileInput.files[0]) {
                         // Subir archivo nuevo a Supabase

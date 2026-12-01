@@ -2,6 +2,69 @@ let sortDirection = {}; // Para controlar la dirección de ordenación por colum
 let allUsers = []; // Almacenar todos los usuarios cargados
 let currentFilter = 'activos'; // Filtro actual
 let currentSearch = ''; // Búsqueda actual por usuario
+const pendingUserActions = new Set();
+
+function getUserManagementContext() {
+    const username = localStorage.getItem('username') || '';
+    const role = (localStorage.getItem('role') || '').toLowerCase().trim().replace('í', 'i');
+    const clubCode = localStorage.getItem('clubCode') || '';
+
+    return {
+        username,
+        role,
+        clubCode,
+        isSuperadmin:
+            username === 'superadmin' &&
+            role === 'lider' &&
+            clubCode === 'SUPERADMIN'
+    };
+}
+
+function isProtectedUser(user) {
+    const role = (user.role || '').toLowerCase().trim().replace('í', 'i');
+    return (
+        role === 'lider' ||
+        (user.username || '').toLowerCase() === 'superadmin' ||
+        (user.clubCode || '').trim().toUpperCase() === 'SUPERADMIN'
+    );
+}
+
+function canManageListedUser(user) {
+    const context = getUserManagementContext();
+    const targetRole = (user.role || '').toLowerCase().trim().replace('í', 'i');
+
+    if (
+        !user.username ||
+        user.username === context.username ||
+        isProtectedUser(user) ||
+        !['administrador', 'voluntario'].includes(targetRole)
+    ) {
+        return false;
+    }
+
+    if (context.isSuperadmin) return true;
+    if (user.clubCode !== context.clubCode) return false;
+    if (context.role === 'lider') return true;
+    return context.role === 'administrador' && targetRole === 'voluntario';
+}
+
+function runUserActionOnce(key, buttonId, action) {
+    if (pendingUserActions.has(key)) return Promise.resolve();
+
+    pendingUserActions.add(key);
+    const button = document.getElementById(buttonId);
+    if (button) button.disabled = true;
+
+    return Promise.resolve()
+        .then(action)
+        .catch(error => {
+            notify(error.message || 'No se pudo completar la acción', 'error');
+        })
+        .finally(() => {
+            pendingUserActions.delete(key);
+            if (button && button.isConnected) button.disabled = false;
+        });
+}
 
 function applyMobileUserTableLabels() {
     const table = document.getElementById('user-table');
@@ -80,8 +143,11 @@ async function loadUsers() {
     const tableBody = document.getElementById('user-table-body');
     tableBody.innerHTML = '';
 
-    const currentClub = localStorage.getItem('clubCode') || '';
-    const currentRole = localStorage.getItem('role') || '';
+    const {
+        clubCode: currentClub,
+        role: currentRole,
+        isSuperadmin
+    } = getUserManagementContext();
     
     console.log('👤 Cargando usuarios - Rol:', currentRole, 'Club:', currentClub);
 
@@ -94,12 +160,12 @@ async function loadUsers() {
 
         console.log('📊 Usuarios recibidos de Supabase:', users.length);
 
-        // Filtrar por clubCode y excluir líderes
+        // El superadministrador ve todos los clubes; los demás, solo el propio.
         users = users.filter(u => {
             const userClub = u.clubCode || '';
             const userRole = (u.role || '').toLowerCase().trim();
             const isNotLeader = userRole !== 'lider' && userRole !== 'líder';
-            return userClub === currentClub && isNotLeader;
+            return (isSuperadmin || userClub === currentClub) && isNotLeader;
         });
 
         console.log('✅ Usuarios filtrados:', users.length);
@@ -125,7 +191,7 @@ async function loadUsers() {
 function filterUsersByAccess(users, filter) {
     switch(filter) {
         case 'activos':
-            return users.filter(u => u.active !== false && !u.leftAt);
+            return users.filter(u => u.active === true && !u.leftAt);
         case 'exmiembros':
             return users.filter(u => u.leftAt);
         case 'denegados':
@@ -178,15 +244,27 @@ function renderUsers(users) {
     
     users.forEach(user => {
             const encoded = encodeURIComponent(user.username);
-            const isActive = user.active !== false;
+            const isActive = user.active === true;
             const accessButtonText = isActive ? 'Denegar Acceso' : 'Permitir Acceso';
             const accessButtonClass = isActive ? 'deny-access-btn' : 'allow-access-btn';
             const isFormerMember = !!user.leftAt;
-            const membershipBtn = isFormerMember
-              ? `<button onclick="readmitUser('${encoded}')" style="background:#388e3c;color:white;border:none;padding:8px 16px;border-radius:4px;cursor:pointer;margin-right:5px;">↩ Readmitir</button>`
-              : `<button onclick="leaveUser('${encoded}')" style="background:#f57c00;color:white;border:none;padding:8px 16px;border-radius:4px;cursor:pointer;margin-right:5px;">🚪 Dar de baja</button>`;
-            const deleteBtn = isFormerMember
-              ? `<button onclick="deleteUserPermanently('${encoded}')" style="background:#c62828;color:white;border:none;padding:8px 16px;border-radius:4px;cursor:pointer;margin-right:5px;">🗑️ Eliminar</button>`
+            const context = getUserManagementContext();
+            const canManage = canManageListedUser(user);
+            const canEdit = !isProtectedUser(user) &&
+                (user.username === context.username || canManage);
+            const membershipBtn = canManage
+              ? isFormerMember
+                ? `<button id="membership-btn-${encoded}" onclick="readmitUser('${encoded}')" style="background:#388e3c;color:white;border:none;padding:8px 16px;border-radius:4px;cursor:pointer;margin-right:5px;">↩ Readmitir</button>`
+                : `<button id="membership-btn-${encoded}" onclick="leaveUser('${encoded}')" style="background:#f57c00;color:white;border:none;padding:8px 16px;border-radius:4px;cursor:pointer;margin-right:5px;">🚪 Dar de baja</button>`
+              : '';
+            const deleteBtn = isFormerMember && canManage
+              ? `<button id="delete-btn-${encoded}" onclick="deleteUserPermanently('${encoded}')" style="background:#c62828;color:white;border:none;padding:8px 16px;border-radius:4px;cursor:pointer;margin-right:5px;">🗑️ Eliminar</button>`
+              : '';
+            const editBtn = canEdit
+              ? `<button onclick="editUser('${encoded}')" style="background: #0288d1; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; margin-right: 5px;">✏️ Editar</button>`
+              : '';
+            const accessBtn = canManage && !isFormerMember
+              ? `<button onclick="toggleUserAccess('${encoded}')" class="${accessButtonClass}" id="access-btn-${encoded}">${accessButtonText}</button>`
               : '';
             const row = document.createElement('tr');
             row.id = `user-row-${encoded}`;
@@ -201,14 +279,10 @@ function renderUsers(users) {
                 <td>${user.clubCode || ''}</td>
                 <td>${user.role || ''}</td>
                 <td>
-                    <button onclick="editUser('${encoded}')" style="background: #0288d1; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; margin-right: 5px;">
-                        ✏️ Editar
-                    </button>
+                    ${editBtn}
                     ${membershipBtn}
                     ${deleteBtn}
-                    <button onclick="toggleUserAccess('${encoded}')" class="${accessButtonClass}" id="access-btn-${encoded}">
-                        ${accessButtonText}
-                    </button>
+                    ${accessBtn}
                 </td>
             `;
             tableBody.appendChild(row);
@@ -252,84 +326,114 @@ function closeEditModal() {
 
 async function saveUserChanges(event) {
     event.preventDefault();
-    
+    const submitButton = event.submitter ||
+        event.currentTarget.querySelector('button[type="submit"]');
+    if (submitButton?.disabled) return;
+    if (submitButton) submitButton.disabled = true;
+
     const originalUsername = document.getElementById('originalUsername').value;
-    const newUsername = document.getElementById('editUsername').value.trim();
-    const newPassword = document.getElementById('editPassword').value.trim();
-    
-    if (!newUsername) {
-        notify('El nombre de usuario es obligatorio', 'error');
+    const newPassword = document.getElementById('editPassword').value;
+
+    if (!originalUsername) {
+        notify('No se ha identificado el usuario', 'error');
+        if (submitButton) submitButton.disabled = false;
         return;
     }
-    
-    if (newPassword && newPassword.length < 8) {
-        notify('La contraseña debe tener al menos 8 caracteres', 'error');
+
+    if (!newPassword) {
+        notify('Introduce una nueva contraseña', 'error');
+        if (submitButton) submitButton.disabled = false;
         return;
     }
-    
+
+    if (
+        newPassword.length < 8 ||
+        newPassword.trim().length === 0
+    ) {
+        notify('La contraseña debe tener al menos 8 caracteres y no estar vacía', 'error');
+        if (submitButton) submitButton.disabled = false;
+        return;
+    }
+
+    if (new TextEncoder().encode(newPassword).length > 72) {
+        notify('La contraseña supera el tamaño máximo permitido', 'error');
+        if (submitButton) submitButton.disabled = false;
+        return;
+    }
+
     try {
         const payload = {
-            username: newUsername
+            password: newPassword
         };
 
-        if (newPassword) {
-            payload.password = newPassword;
+        const res = await fetch(
+            `/api/users/${encodeURIComponent(originalUsername)}`,
+            {
+                method: 'PUT',
+                headers: getAuthHeaders({
+                    'Content-Type': 'application/json'
+                }),
+                body: JSON.stringify(payload)
+            }
+        );
+
+        if (!res.ok) {
+            const error = await res.json().catch(() => ({}));
+            throw new Error(
+                error.error ||
+                error.message ||
+                'Error al actualizar usuario'
+            );
         }
 
-        const res = await fetch(`/api/users/${originalUsername}`, {
-            method: 'PUT',
-            headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-            body: JSON.stringify(payload)
-        });
-        
-        if (!res.ok) {
-            const error = await res.json();
-            throw new Error(error.error || 'Error al actualizar usuario');
-        }
-        
         notify('Usuario actualizado correctamente', 'success');
         closeEditModal();
-        await loadUsers(); // Recargar la tabla
-        
+        await loadUsers();
+
     } catch (err) {
-        console.error('Error actualizando usuario:', err);
         notify('Error al actualizar usuario: ' + err.message, 'error');
+    } finally {
+        if (submitButton) submitButton.disabled = false;
     }
 }
 
 async function toggleUserAccess(encodedKey) {
     const username = decodeURIComponent(encodedKey);
-    
-    try {
-        const response = await fetch(`/api/users/${username}/toggle-access`, {
-            method: 'PATCH',
-            headers: getAuthHeaders()
-        });
 
-        if (response.ok) {
-            const data = await response.json();
-            
-            // Actualizar el botón
-            const button = document.getElementById(`access-btn-${encodedKey}`);
-            if (button) {
-                if (data.active) {
-                    button.textContent = 'Denegar Acceso';
-                    button.className = 'deny-access-btn';
-                } else {
-                    button.textContent = 'Permitir Acceso';
-                    button.className = 'allow-access-btn';
+    return runUserActionOnce(`access:${username}`, `access-btn-${encodedKey}`, async () => {
+        try {
+            const response = await fetch(
+                `/api/users/${encodeURIComponent(username)}/toggle-access`,
+                {
+                    method: 'PATCH',
+                    headers: getAuthHeaders()
                 }
+            );
+
+            if (response.ok) {
+                const data = await response.json();
+
+                const button = document.getElementById(`access-btn-${encodedKey}`);
+                if (button) {
+                    if (data.active) {
+                        button.textContent = 'Denegar Acceso';
+                        button.className = 'deny-access-btn';
+                    } else {
+                        button.textContent = 'Permitir Acceso';
+                        button.className = 'allow-access-btn';
+                    }
+                }
+
+                notify(data.message || 'Estado actualizado correctamente', 'success');
+            } else {
+                const error = await response.json().catch(() => ({}));
+                notify(error.message || 'Error al cambiar el estado de acceso del usuario', 'error');
             }
-            
-            notify(data.message || 'Estado actualizado correctamente', 'success');
-        } else {
-            const error = await response.json();
-            notify(error.message || 'Error al cambiar el estado de acceso del usuario', 'error');
+        } catch (error) {
+            console.error('Error cambiando estado de acceso:', error);
+            notify('Error al cambiar el estado de acceso del usuario', 'error');
         }
-    } catch (error) {
-        console.error('Error cambiando estado de acceso:', error);
-        notify('Error al cambiar el estado de acceso del usuario', 'error');
-    }
+    });
 }
 
 function redirectToPersonalizedInterface() {
@@ -469,62 +573,86 @@ function generarCSVUsuarios(datos) {
 
 async function deleteUserPermanently(encodedKey) {
     const username = decodeURIComponent(encodedKey);
-    const accepted = await confirmAction(
-        `Se eliminará definitivamente a ${username} y todos sus formularios. Esta acción no se puede deshacer.`,
-        { title: 'Eliminar usuario', confirmText: 'Eliminar', cancelText: 'Cancelar', danger: true }
-    );
-    if (!accepted) return;
-    try {
-        const res = await fetch(`/api/users/${username}/permanent`, {
-            method: 'DELETE',
-            headers: getAuthHeaders()
-        });
-        if (!res.ok) throw new Error((await res.json()).message);
-        notify('Usuario eliminado correctamente', 'success');
-        await loadUsers();
-    } catch (err) {
-        notify('Error: ' + err.message, 'error');
-    }
+
+    return runUserActionOnce(`delete:${username}`, `delete-btn-${encodedKey}`, async () => {
+        const accepted = await confirmAction(
+            `Se eliminará definitivamente a ${username} y todos sus formularios. Los justificantes se procesarán posteriormente mediante la cola segura. Esta acción no se puede deshacer.`,
+            { title: 'Eliminar usuario', confirmText: 'Eliminar', cancelText: 'Cancelar', danger: true }
+        );
+        if (!accepted) return;
+        try {
+            const res = await fetch(
+                `/api/users/${encodeURIComponent(username)}/permanent`,
+                {
+                    method: 'DELETE',
+                    headers: getAuthHeaders()
+                }
+            );
+            const result = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(result.message || 'No se pudo eliminar el usuario');
+            notify(
+                result.message || 'Usuario eliminado. Los justificantes se procesarán mediante la cola segura.',
+                'success'
+            );
+            await loadUsers();
+        } catch (err) {
+            notify('Error: ' + err.message, 'error');
+        }
+    });
 }
 
 async function leaveUser(encodedKey) {
     const username = decodeURIComponent(encodedKey);
-    const accepted = await confirmAction(
-        `¿Dar de baja a ${username} del club? Sus datos se conservarán.`,
-        { title: 'Dar de baja usuario', confirmText: 'Dar de baja', cancelText: 'Cancelar', danger: true }
-    );
-    if (!accepted) return;
-    try {
-        const res = await fetch(`/api/users/${username}/leave`, {
-            method: 'PATCH',
-            headers: getAuthHeaders()
-        });
-        if (!res.ok) throw new Error((await res.json()).message);
-        notify('Usuario dado de baja correctamente', 'success');
-        await loadUsers();
-    } catch (err) {
-        notify('Error: ' + err.message, 'error');
-    }
+
+    return runUserActionOnce(`membership:${username}`, `membership-btn-${encodedKey}`, async () => {
+        const accepted = await confirmAction(
+            `¿Dar de baja a ${username} del club? Sus datos se conservarán.`,
+            { title: 'Dar de baja usuario', confirmText: 'Dar de baja', cancelText: 'Cancelar', danger: true }
+        );
+        if (!accepted) return;
+        try {
+            const res = await fetch(
+                `/api/users/${encodeURIComponent(username)}/leave`,
+                {
+                    method: 'PATCH',
+                    headers: getAuthHeaders()
+                }
+            );
+            const result = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(result.message || 'No se pudo dar de baja al usuario');
+            notify(result.message || 'Usuario dado de baja correctamente', 'success');
+            await loadUsers();
+        } catch (err) {
+            notify('Error: ' + err.message, 'error');
+        }
+    });
 }
 
 async function readmitUser(encodedKey) {
     const username = decodeURIComponent(encodedKey);
-    const accepted = await confirmAction(
-        `¿Readmitir a ${username} en el club?`,
-        { title: 'Readmitir usuario', confirmText: 'Readmitir', cancelText: 'Cancelar' }
-    );
-    if (!accepted) return;
-    try {
-        const res = await fetch(`/api/users/${username}/readmit`, {
-            method: 'PATCH',
-            headers: getAuthHeaders()
-        });
-        if (!res.ok) throw new Error((await res.json()).message);
-        notify('Usuario readmitido correctamente', 'success');
-        await loadUsers();
-    } catch (err) {
-        notify('Error: ' + err.message, 'error');
-    }
+
+    return runUserActionOnce(`membership:${username}`, `membership-btn-${encodedKey}`, async () => {
+        const accepted = await confirmAction(
+            `¿Readmitir a ${username} en el club?`,
+            { title: 'Readmitir usuario', confirmText: 'Readmitir', cancelText: 'Cancelar' }
+        );
+        if (!accepted) return;
+        try {
+            const res = await fetch(
+                `/api/users/${encodeURIComponent(username)}/readmit`,
+                {
+                    method: 'PATCH',
+                    headers: getAuthHeaders()
+                }
+            );
+            const result = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(result.message || 'No se pudo readmitir al usuario');
+            notify(result.message || 'Usuario readmitido correctamente', 'success');
+            await loadUsers();
+        } catch (err) {
+            notify('Error: ' + err.message, 'error');
+        }
+    });
 }
 
 // Cargar usuarios al iniciar

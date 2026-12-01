@@ -13,6 +13,7 @@ import cron from 'node-cron';
 import fs from 'fs';
 import crypto from 'node:crypto';
 import { ZipArchive } from 'archiver';
+import { rateLimit } from 'express-rate-limit';
 function generarTokenRevocacionPush() {
   return crypto.randomBytes(32).toString('hex');
 }
@@ -46,6 +47,20 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+// ==========================================
+// PROTECCIÓN CONTRA FUERZA BRUTA EN LOGIN
+// ==========================================
+
+const loginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    skipSuccessfulRequests: true,
+    message: {
+        message: 'Demasiados intentos de inicio de sesión. Inténtalo de nuevo más tarde.'
+    }
+});
 // Clave pública para suscripciones Web Push
 app.get('/api/push/public-key', (req, res) => {
     if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
@@ -100,6 +115,69 @@ const clubShieldUpload = multer({
 });
 
 const CLUB_ASSETS_BUCKET = 'club-assets';
+
+function getClubShieldStoragePath(fileUrl, clubCode) {
+  if (
+    typeof fileUrl !== 'string' ||
+    typeof clubCode !== 'string' ||
+    !/^[a-zA-Z0-9_-]+$/.test(clubCode)
+  ) {
+    return null;
+  }
+
+  try {
+    const url = new URL(fileUrl);
+    const supabaseOrigin =
+      new URL(process.env.SUPABASE_URL).origin;
+
+    if (
+      url.origin !== supabaseOrigin ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      return null;
+    }
+
+    const marker =
+      `/storage/v1/object/public/${CLUB_ASSETS_BUCKET}/`;
+
+    if (!url.pathname.startsWith(marker)) {
+      return null;
+    }
+
+    const filePath = decodeURIComponent(
+      url.pathname.slice(marker.length)
+    );
+
+    const prefix = `shields/${clubCode}-`;
+
+    if (!filePath.startsWith(prefix)) {
+      return null;
+    }
+
+    const suffix = filePath.slice(prefix.length);
+
+    const legacyPattern =
+      /^\d{13}\.(jpg|png|webp)$/;
+
+    const uuidPattern =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(jpg|png|webp)$/i;
+
+    if (
+      !legacyPattern.test(suffix) &&
+      !uuidPattern.test(suffix)
+    ) {
+      return null;
+    }
+
+    return filePath;
+
+  } catch {
+    return null;
+  }
+}
 
 function isValidClubShield(file) {
   if (!file?.buffer || !file?.mimetype) {
@@ -210,15 +288,26 @@ if (url.origin !== supabaseOrigin) {
 
     const markerIndex = url.pathname.indexOf(marker);
 
-    if (markerIndex === -1) {
-      return null;
-    }
+    if (markerIndex !== 0) {
+  return null;
+}
 
     const filePath = decodeURIComponent(
       url.pathname.slice(markerIndex + marker.length)
     );
 
-    return filePath || null;
+    if (
+  !filePath ||
+  !filePath.startsWith('clubs/') ||
+  filePath.includes('\\') ||
+  filePath.split('/').some(
+    part => !part || part === '.' || part === '..'
+  )
+) {
+  return null;
+}
+
+return filePath;
   } catch {
     return null;
   }
@@ -235,77 +324,391 @@ async function cleanupExpiredTicketFiles() {
     madridDateParts.map(({ type, value }) => [type, value])
   );
 
-  const currentMadridDate = new Date(
+  // Seleccionar candidatos hasta el final del mes
+  // correspondiente a tres meses atrás.
+  const candidateDate = new Date(
     Date.UTC(
       Number(madridDate.year),
-      Number(madridDate.month) - 1,
-      Number(madridDate.day)
+      Number(madridDate.month) - 3,
+      0
     )
   );
 
-  // Los justificantes se conservan durante 3 meses naturales.
-  currentMadridDate.setUTCMonth(currentMadridDate.getUTCMonth() - 3);
+  const cutoff = candidateDate.toISOString().slice(0, 10);
 
-  const cutoff = [
-    currentMadridDate.getUTCFullYear(),
-    String(currentMadridDate.getUTCMonth() + 1).padStart(2, '0'),
-    String(currentMadridDate.getUTCDate()).padStart(2, '0')
-  ].join('-');
+  const categories = [
+    { table: 'gastos_transporte', category: 'transporte' },
+    { table: 'gastos_dietas', category: 'dietas' }
+  ];
 
-  console.log(`Comprobando justificantes anteriores a ${cutoff}...`);
+  let registrados = 0;
 
-  const tables = ['gastos_transporte', 'gastos_dietas'];
+  for (const { table, category } of categories) {
+    let lastId = 0;
 
-  for (const table of tables) {
-    const { data: expiredExpenses, error: selectError } = await supabase
-      .from(table)
-      .select('id, archivo')
-      .not('archivo', 'is', null)
-      .lt('fecha', cutoff);
+    while (true) {
+      const { data: expenses, error: selectError } = await supabase
+        .from(table)
+        .select('id, archivo')
+        .not('archivo', 'is', null)
+        .lte('fecha', cutoff)
+        .gt('id', lastId)
+        .order('id', { ascending: true })
+        .limit(100);
 
-    if (selectError) {
-      throw selectError;
-    }
+      if (selectError) throw selectError;
 
-    for (const expense of expiredExpenses || []) {
-      const storagePath = getTicketStoragePath(expense.archivo);
+      if (!expenses || expenses.length === 0) break;
 
-      // No tocamos la BD si no podemos identificar con seguridad
-      // el archivo dentro de nuestro bucket.
-      if (!storagePath) {
-        console.error(
-          `No se pudo identificar la ruta del justificante ${table} #${expense.id}`
-        );
-        continue;
+      for (const expense of expenses) {
+        lastId = expense.id;
+
+        const storagePath = getTicketStoragePath(expense.archivo);
+
+        if (!storagePath) {
+          console.error(
+            `Ruta no válida: ${table} #${expense.id}`
+          );
+          continue;
+        }
+
+        const { data: registered, error: rpcError } = await supabase
+          .rpc('registrar_caducidad_justificante', {
+            p_categoria: category,
+            p_gasto_id: expense.id,
+            p_archivo: expense.archivo,
+            p_storage_path: storagePath
+          });
+
+        if (rpcError) {
+          logSafeError(
+  `Error registrando caducidad ${table} #${expense.id}:`,
+  rpcError
+);
+          continue;
+        }
+
+        if (registered === true) {
+          registrados++;
+        }
       }
+    }
+  }
 
-      const { error: storageError } = await supabase.storage
-        .from(TICKET_BUCKET)
-        .remove([storagePath]);
+  console.log(
+    `[Caducidad] Justificantes registrados en cola: ${registrados}`
+  );
+}
+async function processTicketDeletionQueue() {
+  let lastId = 0;
 
-      if (storageError) {
-        console.error(
-          `No se pudo eliminar el justificante ${table} #${expense.id}:`,
-          storageError
+  while (true) {
+    const { data: pending, error: queueError } = await supabase
+      .from('cola_eliminacion_justificantes')
+      .select('id, storage_path, intentos')
+      .is('eliminado_at', null)
+      .gt('id', lastId)
+      .order('id', { ascending: true })
+      .limit(100);
+
+    if (queueError) throw queueError;
+
+    if (!pending || pending.length === 0) break;
+
+    for (const item of pending) {
+      lastId = item.id;
+
+      const updateData = {
+        intentos: (item.intentos || 0) + 1,
+        ultimo_intento_at: new Date().toISOString(),
+        ultimo_error: null
+      };
+
+      try {
+        const path = item.storage_path;
+
+        if (
+          !/^clubs\/[a-z0-9_]+\/usuarios\/[a-z0-9_]+\/[0-9]{4}\/(0[1-9]|1[0-2])\/(transporte|dietas)\/[a-zA-Z0-9_.-]+$/.test(path)
+          || path.split('/').some(
+            part => part === '.' || part === '..'
+          )
+        ) {
+          throw new Error('Ruta de Storage no válida');
+        }
+
+        // Comprobar que ningún gasto sigue utilizando el archivo.
+        for (const table of [
+          'gastos_transporte',
+          'gastos_dietas'
+        ]) {
+          let lastExpenseId = 0;
+
+          while (true) {
+            const { data: references, error } = await supabase
+              .from(table)
+              .select('id, archivo')
+              .not('archivo', 'is', null)
+              .gt('id', lastExpenseId)
+              .order('id', { ascending: true })
+              .limit(100);
+
+            if (error) throw error;
+
+            if (!references || references.length === 0) break;
+
+            if (references.some(
+              expense =>
+                getTicketStoragePath(expense.archivo) === path
+            )) {
+              throw new Error(
+                'El justificante sigue referenciado por otro gasto'
+              );
+            }
+
+            lastExpenseId = references[references.length - 1].id;
+          }
+        }
+
+        // Eliminar únicamente cuando no existen referencias.
+        const { error: storageError } = await supabase.storage
+          .from(TICKET_BUCKET)
+          .remove([path]);
+
+        if (storageError) throw storageError;
+
+        updateData.eliminado_at = new Date().toISOString();
+
+        console.log(
+          `[Caducidad] Archivo eliminado. Cola #${item.id}`
         );
-        continue;
+
+      } catch (error) {
+        updateData.ultimo_error = getSafeErrorCode(error);
+
+        logSafeError(
+  `[Caducidad] Error procesando cola #${item.id}:`,
+  error
+);
       }
 
       const { error: updateError } = await supabase
-        .from(table)
-        .update({ archivo: null })
-        .eq('id', expense.id);
+        .from('cola_eliminacion_justificantes')
+        .update(updateData)
+        .eq('id', item.id)
+        .is('eliminado_at', null);
 
       if (updateError) {
-        console.error(
-          `Archivo eliminado pero no se pudo limpiar la referencia ${table} #${expense.id}:`,
+        logSafeError(
+          `[Caducidad] Error actualizando cola #${item.id}:`,
           updateError
         );
-        continue;
+      }
+    }
+  }
+}
+// ========== LIMPIEZA SEGURA DE ESCUDOS ==========
+
+let shieldCleanupRunning = false;
+
+async function processShieldCleanupQueue() {
+  const storageOrigin = new URL(
+    process.env.SUPABASE_URL
+  ).origin;
+
+  const { data: recovery, error: recoveryError } =
+    await supabase.rpc('recuperar_escudos_reaparecidos');
+
+  if (recoveryError) throw recoveryError;
+
+  if (recovery?.estado !== 'OK') {
+    throw new Error('RECUPERACION_ESCUDOS_NO_COMPLETADA');
+  }
+
+  const pendingCutoff = new Date(
+    Date.now() - 24 * 60 * 60 * 1000
+  ).toISOString();
+
+  const cleaningCutoff = new Date(
+    Date.now() - 30 * 60 * 1000
+  ).toISOString();
+
+  const operations = [];
+const pageSize = 100;
+let lastId = null;
+
+while (true) {
+  let query = supabase
+    .from('operaciones_escudos')
+    .select('id')
+    .or(
+      'estado.eq.limpieza_pendiente,' +
+      `and(estado.eq.pendiente,updated_at.lte.${pendingCutoff}),` +
+      `and(estado.eq.limpiando,updated_at.lte.${cleaningCutoff})`
+    )
+    .order('id', { ascending: true })
+    .limit(pageSize);
+
+  if (lastId !== null) {
+    query = query.gt('id', lastId);
+  }
+
+  const { data: page, error: queueError } = await query;
+
+  if (queueError) throw queueError;
+
+  if (!page || page.length === 0) break;
+
+  operations.push(...page);
+
+  lastId = page[page.length - 1].id;
+
+  if (page.length < pageSize) break;
+}
+
+  const stats = {
+    recuperados: recovery.recuperados || 0,
+    revisados: 0,
+    eliminados: 0,
+    omitidos: 0,
+    errores: 0
+  };
+
+  for (const operation of operations || []) {
+    stats.revisados++;
+
+    try {
+      const { data: authorization, error: authorizationError } =
+        await supabase.rpc('autorizar_limpieza_escudo', {
+          p_operacion_id: operation.id,
+          p_storage_origin: storageOrigin
+        });
+
+      if (authorizationError) throw authorizationError;
+
+      if (authorization?.estado !== 'OK') {
+  stats.omitidos++;
+
+  if ([
+    'ARCHIVO_EN_USO',
+    'REFERENCIAS_NO_CANONICAS',
+    'RUTA_NO_VALIDA'
+  ].includes(authorization?.estado)) {
+    console.warn('[Escudos] Limpieza bloqueada:', {
+      estado: authorization.estado
+    });
+  }
+
+  continue;
+}
+      if (
+        authorization.operacion_id !== operation.id ||
+        !Number.isInteger(authorization.intento) ||
+        authorization.intento < 1 ||
+        typeof authorization.storage_path !== 'string' ||
+        !/^shields\/[a-zA-Z0-9_-]+\.(jpg|png|webp)$/.test(
+          authorization.storage_path
+        )
+      ) {
+        throw new Error('AUTORIZACION_ESCUDO_NO_VALIDA');
       }
 
-      console.log(`Justificante caducado eliminado: ${table} #${expense.id}`);
+      let storageSuccess = false;
+
+      try {
+        const { error: storageError } =
+          await supabase.storage
+            .from(CLUB_ASSETS_BUCKET)
+            .remove([authorization.storage_path]);
+
+        if (storageError) throw storageError;
+
+        storageSuccess = true;
+
+      } catch (error) {
+        logSafeError(
+          '[Escudos] Error eliminando archivo:',
+          error
+        );
+      }
+
+      const { data: result, error: finishError } =
+        await supabase.rpc('finalizar_limpieza_escudo', {
+          p_operacion_id: operation.id,
+          p_intento: authorization.intento,
+          p_exito: storageSuccess
+        });
+
+      if (finishError) throw finishError;
+
+      if (
+        result?.estado === 'OK' &&
+        result.estado_operacion === 'eliminado'
+      ) {
+        stats.eliminados++;
+      } else {
+        stats.errores++;
+      }
+
+    } catch (error) {
+      stats.errores++;
+
+      logSafeError(
+        '[Escudos] Error procesando operacion:',
+        error
+      );
     }
+  }
+
+  console.log('[Escudos] Resultado de limpieza:', stats);
+
+  return stats;
+}
+
+async function runShieldCleanup() {
+  if (shieldCleanupRunning) return;
+
+  shieldCleanupRunning = true;
+
+  try {
+    return await processShieldCleanupQueue();
+
+  } catch (error) {
+    logSafeError(
+      '[Escudos] Error procesando la cola:',
+      error
+    );
+
+  } finally {
+    shieldCleanupRunning = false;
+  }
+}
+
+// ========== FIN LIMPIEZA SEGURA DE ESCUDOS ==========
+let ticketCleanupRunning = false;
+
+async function runTicketCleanup() {
+  if (ticketCleanupRunning) return;
+
+  ticketCleanupRunning = true;
+
+  try {
+    await cleanupExpiredTicketFiles();
+  } catch (error) {
+    logSafeError(
+  '[Caducidad] Error detectando justificantes:',
+  error
+);
+  }
+
+  try {
+    await processTicketDeletionQueue();
+  } catch (error) {
+    logSafeError(
+      '[Caducidad] Error procesando la cola:',
+      error
+    );
+  } finally {
+    ticketCleanupRunning = false;
   }
 }
 function normalizeStoragePart(value) {
@@ -343,7 +746,7 @@ app.use(cors({
       return callback(null, true);
     }
 
-    console.warn(`❌ CORS bloqueado para origin no permitido: ${origin}`);
+    console.warn('CORS bloqueado para origen no permitido');
 
     const corsError = new Error('Origen no permitido por CORS');
     corsError.status = 403;
@@ -351,7 +754,7 @@ app.use(cors({
   },
   credentials: true
 }));
-app.use(express.json({ limit: '50mb' }));
+app.use(express.json({ limit: '1mb' }));
 
 // Cabeceras básicas de seguridad sin afectar compatibilidad actual.
 app.use((req, res, next) => {
@@ -431,6 +834,11 @@ const supabase = createClient(
 
 const BCRYPT_ROUNDS = 10;
 
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync(
+  crypto.randomBytes(32).toString('hex'),
+  BCRYPT_ROUNDS
+);
+
 if (!process.env.JWT_SECRET) {
   throw new Error('JWT_SECRET es obligatorio para iniciar el servidor');
 }
@@ -440,11 +848,245 @@ const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '12h';
 
 
 function isBcryptHash(value) {
-  return typeof value === 'string' && /^\$2[aby]\$\d{2}\$/.test(value);
+  return typeof value === 'string' &&
+    value.length === 60 &&
+    /^\$2[aby]\$(0[4-9]|[12][0-9]|3[01])\$[./A-Za-z0-9]{53}$/.test(value);
 }
 
 async function hashPassword(password) {
   return bcrypt.hash(password, BCRYPT_ROUNDS);
+}
+// Validaciones comunes para la gestión de usuarios
+
+function isValidUsername(value) {
+  return (
+    typeof value === 'string' &&
+    value.length >= 1 &&
+    value.length <= 100 &&
+    /^[a-zA-Z0-9_-]+$/.test(value)
+  );
+}
+
+function isValidNewPassword(value) {
+  return (
+    typeof value === 'string' &&
+    value.length >= 8 &&
+    value.trim().length > 0 &&
+    Buffer.byteLength(value, 'utf8') <= 72
+  );
+}
+
+function isValidOptionalText(value, maxLength) {
+  return (
+    value === undefined ||
+    value === null ||
+    (
+      typeof value === 'string' &&
+      value.length <= maxLength &&
+      !/[\u0000-\u001F\u007F]/.test(value)
+    )
+  );
+}
+function isValidClubCode(value) {
+  return (
+    typeof value === 'string' &&
+    value.length >= 1 &&
+    value.length <= 50 &&
+    !/[^a-zA-Z0-9_-]/.test(value) &&
+    normalizeStoragePart(value).length > 0
+  );
+}
+
+function isValidClubName(value) {
+  return (
+    typeof value === 'string' &&
+    value.trim().length > 0 &&
+    isValidOptionalText(value, 255)
+  );
+}
+
+function isValidClubColor(value) {
+  return (
+    typeof value === 'string' &&
+    value.length === 7 &&
+    /^#[0-9a-fA-F]{6}$/.test(value)
+  );
+}
+
+function validateClubFields(fields) {
+  if (
+    fields.club_name !== undefined &&
+    !isValidClubName(fields.club_name)
+  ) {
+    return 'Nombre del club no válido';
+  }
+
+  if (!isValidOptionalText(fields.nom_presidente, 200)) {
+    return 'Nombre del presidente no válido';
+  }
+
+  if (!isValidOptionalText(fields.dni_presidente, 30)) {
+    return 'DNI del presidente no válido';
+  }
+
+  const colorFields = [
+    'color_primary',
+    'color_secondary',
+    'text_color',
+    'accent_color'
+  ];
+
+  for (const field of colorFields) {
+    if (
+      fields[field] !== undefined &&
+      !isValidClubColor(fields[field])
+    ) {
+      return `Color no válido: ${field}`;
+    }
+  }
+
+  return null;
+}
+function isValidOptionalEmail(value) {
+  if (
+    value === undefined ||
+    value === null ||
+    value === ''
+  ) {
+    return true;
+  }
+
+  return (
+    isValidOptionalText(value, 254) &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
+  );
+}
+
+function normalizeUserKm(value) {
+  if (
+    value === undefined ||
+    value === null ||
+    value === ''
+  ) {
+    return null;
+  }
+
+  if (
+    typeof value !== 'number' &&
+    (
+      typeof value !== 'string' ||
+      !/^\d+$/.test(value)
+    )
+  ) {
+    throw new Error('KM_INVALIDOS');
+  }
+
+  const km = Number(value);
+
+  if (
+    !Number.isSafeInteger(km) ||
+    km < 0 ||
+    km > 2147483647
+  ) {
+    throw new Error('KM_INVALIDOS');
+  }
+
+  return km;
+}
+function getSafeErrorCode(error) {
+  const code = error?.code;
+
+  if (
+    typeof code === 'string' &&
+    /^[A-Z0-9_]{1,32}$/.test(code)
+  ) {
+    return code;
+  }
+
+  const status = error?.statusCode ?? error?.status;
+
+  if (
+    Number.isInteger(status) &&
+    status >= 100 &&
+    status <= 599
+  ) {
+    return `HTTP_${status}`;
+  }
+
+  return 'ERROR_INTERNO';
+}
+
+function logSafeError(context, error) {
+  console.error(context, {
+    code: getSafeErrorCode(error)
+  });
+}
+
+function respondUserRpcError(res, error, context, responseField = 'message') {
+  logSafeError(context, error);
+
+  const knownErrors = {
+    '22023': { status: 400, message: 'La solicitud no es válida' },
+    '22P02': { status: 400, message: 'La solicitud no es válida' },
+    '22001': { status: 400, message: 'La solicitud no es válida' },
+    '22003': { status: 400, message: 'La solicitud no es válida' },
+    '40001': { status: 409, message: 'La operación entró en conflicto; inténtalo de nuevo' },
+    '40P01': { status: 409, message: 'La operación entró en conflicto; inténtalo de nuevo' },
+    '42501': { status: 403, message: 'No tienes permisos para realizar esta acción' },
+    P0002: { status: 404, message: 'Usuario no encontrado' },
+    '23503': { status: 409, message: 'La operación no es compatible con las referencias existentes' },
+    '23502': { status: 400, message: 'La solicitud no es válida' },
+    '23505': { status: 409, message: 'Ya existe un usuario con datos coincidentes' },
+    '23514': { status: 409, message: 'No se puede completar la operación con el estado actual' },
+    '55000': { status: 409, message: 'La operación está bloqueada por una condición de seguridad' }
+  };
+  const publicError = Object.prototype.hasOwnProperty.call(
+    knownErrors,
+    error?.code
+  ) ? knownErrors[error.code] : {
+    status: 500,
+    message: 'No se pudo completar la operación'
+  };
+
+  return res.status(publicError.status).json({
+    [responseField]: publicError.message
+  });
+}
+
+async function callUserStateRpc(req, res, username, action) {
+  const requester = req.requester || getRequesterIdentity(req);
+  if (!requester.username) {
+    res.status(401).json({ message: 'Autenticación requerida' });
+    return null;
+  }
+
+  const { data, error } = await supabase.rpc(
+    'gestionar_estado_usuario_seguro',
+    {
+      p_solicitante: requester.username,
+      p_username: username,
+      p_accion: action
+    }
+  );
+  if (error) {
+    respondUserRpcError(
+      res,
+      error,
+      `Error en gestionar_estado_usuario_seguro (${action})`
+    );
+    return null;
+  }
+
+  if (data?.success !== true || data.codigo !== action.toUpperCase()) {
+    logSafeError(
+      `Respuesta no válida de gestionar_estado_usuario_seguro (${action})`,
+      { code: 'RPC_RESPONSE_INVALID' }
+    );
+    res.status(500).json({ message: 'No se pudo confirmar la operación' });
+    return null;
+  }
+
+  return data;
 }
 
 function mapUserForClient(user, includeActive = false) {
@@ -462,7 +1104,7 @@ function mapUserForClient(user, includeActive = false) {
   };
 
   if (includeActive) {
-    mapped.active = user.active !== false;
+    mapped.active = user.active === true;
   }
 
   return mapped;
@@ -507,7 +1149,7 @@ function getRequesterIdentity(req) {
         source: 'jwt'
       };
     } catch (error) {
-      console.warn(`⚠️ JWT inválido o expirado en ${req.method} ${req.originalUrl}: ${error.message}`);
+      console.warn('JWT inválido o expirado');
     }
   }
   return { username: '', role: '', clubCode: '', source: 'none' };
@@ -561,6 +1203,11 @@ function requireRole(roles) {
     try {
       const requester = await getCurrentRequester(req);
       req.requester = requester;
+      if (!requester.username) {
+  return res.status(401).json({
+    message: 'Sesión no válida o no autenticada'
+  });
+}
 
       const hasAllowedRole =
         requester.role && normalizedRoles.includes(requester.role);
@@ -569,17 +1216,14 @@ function requireRole(roles) {
         return next();
       }
 
-      console.warn(
-        `Acceso sin rol autorizado detectado: ${req.method} ${req.originalUrl} ` +
-        `role='${requester.role || 'none'}' user='${requester.username || 'unknown'}'`
-      );
+      console.warn('Acceso denegado por política de seguridad');
 
       return res.status(403).json({
         message: 'Acceso denegado por política de seguridad',
         requiredRoles: roles
       });
     } catch (error) {
-      console.error('Error validando rol actual:', error);
+      logSafeError('Error validando rol actual:', error);
 
       return res.status(500).json({
         message: 'Error validando la sesión'
@@ -592,6 +1236,22 @@ function isManagerRole(role) {
   const normalizedRole = (role || '').toLowerCase().trim();
   return normalizedRole === 'lider' || normalizedRole === 'administrador';
 }
+function isReservedClubCode(clubCode) {
+  return (
+    typeof clubCode === 'string' &&
+    clubCode.trim().toUpperCase() === 'SUPERADMIN'
+  );
+}
+
+function protectReservedClub(req, res, next) {
+  if (isReservedClubCode(req.params.club_code)) {
+    return res.status(403).json({
+      message: 'El club SUPERADMIN es un club reservado del sistema'
+    });
+  }
+
+  return next();
+}
 function isSuperadmin(requester) {
   return (
     requester?.username === 'superadmin' &&
@@ -603,6 +1263,11 @@ async function requireSuperadmin(req, res, next) {
   try {
     const requester = req.requester || await getCurrentRequester(req);
     req.requester = requester;
+    if (!requester.username) {
+  return res.status(401).json({
+    message: 'Sesión no válida o no autenticada'
+  });
+}
 
     if (isSuperadmin(requester)) {
       return next();
@@ -612,7 +1277,7 @@ async function requireSuperadmin(req, res, next) {
       message: 'Acceso exclusivo para superadministrador'
     });
   } catch (error) {
-    console.error('Error validando sesión de superadministrador:', error);
+    logSafeError('Error validando sesión de superadministrador:', error);
 
     return res.status(500).json({
       message: 'Error validando la sesión'
@@ -649,7 +1314,7 @@ async function requireAuthenticated(req, res, next) {
 
     return res.status(401).json({ message: 'Autenticación requerida' });
   } catch (error) {
-    console.error('Error validando sesión actual:', error);
+    logSafeError('Error validando sesión actual:', error);
 
     return res.status(500).json({
       message: 'Error validando la sesión'
@@ -660,22 +1325,44 @@ async function requireAuthenticated(req, res, next) {
 function requireSelfOrRole(paramName, roles) {
   const normalizedRoles = roles.map((role) => role.toLowerCase());
 
-  return (req, res, next) => {
-    const requester = req.requester || getRequesterIdentity(req);
-    req.requester = requester;
+  return async (req, res, next) => {
+    try {
+      const requester = req.requester || await getCurrentRequester(req);
+      req.requester = requester;
 
-    const targetValue = req.params?.[paramName] || '';
-    const isSelf = requester.username && targetValue && requester.username === targetValue;
-    const hasRole = requester.role && normalizedRoles.includes(requester.role);
+      if (!requester.username) {
+        return res.status(401).json({
+          message: 'Sesión no válida o no autenticada'
+        });
+      }
 
-    if (isSelf || hasRole) {
-      return next();
+      const targetValue = req.params?.[paramName] || '';
+
+      const isSelf =
+        requester.username &&
+        targetValue &&
+        requester.username === targetValue;
+
+      const hasRole =
+        requester.role &&
+        normalizedRoles.includes(requester.role);
+
+      if (isSelf || hasRole) {
+        return next();
+      }
+
+      return res.status(403).json({
+        message: 'Acceso denegado por política de seguridad',
+        required: `self o rol (${roles.join(', ')})`
+      });
+
+    } catch (error) {
+      logSafeError('Error validando sesión y permisos:', error);
+
+      return res.status(500).json({
+        message: 'Error validando la sesión'
+      });
     }
-
-    return res.status(403).json({
-      message: 'Acceso denegado por política de seguridad',
-      required: `self o rol (${roles.join(', ')})`
-    });
   };
 }
 // ==========================================
@@ -1071,10 +1758,28 @@ app.post('/api/push/test', requireAuthenticated, async (req, res) => {
 });
 
 // ========== LOGIN ==========
-app.post('/api/login', async (req, res) => {
-  const { username, password } = req.body;
-  
+app.post('/api/login', loginLimiter, async (req, res) => {
   try {
+    const { username, password } = req.body || {};
+
+    if (
+      typeof username !== 'string' ||
+      typeof password !== 'string' ||
+      username.trim().length === 0 ||
+      password.length === 0
+    ) {
+      return res.status(400).json({
+        error: 'Usuario y contraseña obligatorios y válidos'
+      });
+    }
+        if (
+      username.length > 100 ||
+      Buffer.byteLength(password, 'utf8') > 1024
+    ) {
+      return res.status(400).json({
+        error: 'Las credenciales superan la longitud permitida'
+      });
+    }
     const { data, error } = await supabase
       .from('users')
       .select('*')
@@ -1085,18 +1790,23 @@ app.post('/api/login', async (req, res) => {
       throw error;
     }
 
-    if (!data) {
-      return res.status(401).json({ error: 'Credenciales inválidas' });
-    }
+    const storedPassword = data?.password || '';
+const hasValidHash = isBcryptHash(storedPassword);
 
-    const storedPassword = data.password || '';
-    const validPassword =
-      isBcryptHash(storedPassword) &&
-      await bcrypt.compare(password, storedPassword);
+const hashToCompare = hasValidHash
+  ? storedPassword
+  : DUMMY_PASSWORD_HASH;
 
-    if (!validPassword) {
-      return res.status(401).json({ error: 'Credenciales inválidas' });
-    }
+const validPassword = await bcrypt.compare(
+  password,
+  hashToCompare
+);
+
+if (!data || !hasValidHash || !validPassword) {
+  return res.status(401).json({
+    error: 'Credenciales inválidas'
+  });
+}
     // Verificar si el usuario está activo
     if (data.active !== true) {
       return res.status(403).json({ error: 'Acceso denegado. Usuario desactivado.' });
@@ -1113,7 +1823,7 @@ app.post('/api/login', async (req, res) => {
       expiresIn: JWT_EXPIRES_IN
     });
   } catch (error) {
-    console.error('Error en login:', error);
+    logSafeError('Error en login:', error);
     res.status(500).json({ error: 'Error en el servidor' });
   }
 });
@@ -1143,8 +1853,8 @@ app.get('/api/users', requireRole(['lider', 'administrador']), async (req, res) 
 
     res.json(users);
   } catch (error) {
-    console.error('Error al obtener usuarios:', error);
-    res.status(500).json({ message: 'Error al obtener usuarios', error: error.message });
+    logSafeError('Error al obtener usuarios:', error);
+    res.status(500).json({ message: 'Error al obtener usuarios', error: 'Error interno del servidor' });
   }
 });
 
@@ -1182,13 +1892,59 @@ app.get('/api/users/:username', requireAuthenticated, requireSelfOrRole('usernam
 
     res.json(mapUserForClient(data, true));
   } catch (error) {
-    console.error('Error al obtener usuario:', error);
+    logSafeError('Error al obtener usuario:', error);
     res.status(500).json({ message: 'Error al obtener usuario' });
   }
 });
 
 app.post('/api/users', requireRole(['lider']), async (req, res) => {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+        return res.status(400).json({
+            error: 'Datos de usuario no válidos'
+        });
+    }
+
     const { username, password, role, fullName, email, dni, address, phone, km, clubCode } = req.body;
+
+    if (!isValidUsername(username)) {
+        return res.status(400).json({
+            error: 'El usuario debe tener entre 1 y 100 caracteres y solo puede contener letras, números, guiones y guiones bajos'
+        });
+    }
+
+    if (username.toLowerCase() === 'superadmin') {
+        return res.status(403).json({
+            error: 'Nombre de usuario reservado'
+        });
+    }
+
+    if (!isValidNewPassword(password)) {
+        return res.status(400).json({
+            error: 'La contraseña debe tener al menos 8 caracteres y un máximo de 72 bytes'
+        });
+    }
+
+    if (
+        !isValidOptionalText(fullName, 200) ||
+        !isValidOptionalEmail(email) ||
+        !isValidOptionalText(dni, 30) ||
+        !isValidOptionalText(address, 500) ||
+        !isValidOptionalText(phone, 40)
+    ) {
+        return res.status(400).json({
+            error: 'Los datos personales no son válidos'
+        });
+    }
+
+    let normalizedKm;
+
+    try {
+        normalizedKm = normalizeUserKm(km);
+    } catch {
+        return res.status(400).json({
+            error: 'Los kilómetros deben ser un número entero no negativo'
+        });
+    }
     const requester = req.requester || getRequesterIdentity(req);
     const allowedRoles = ['lider', 'administrador', 'voluntario'];
 
@@ -1208,56 +1964,146 @@ app.post('/api/users', requireRole(['lider']), async (req, res) => {
         if (!requester.clubCode) {
             return res.status(403).json({ error: 'No se ha podido identificar el club del usuario' });
         }
-        const targetClubCode = isSuperadmin(requester)
-          ? clubCode
-          : requester.clubCode;
+        const requesterIsSuperadmin = isSuperadmin(requester);
 
-        if (!targetClubCode) {
-          return res.status(400).json({ error: 'Debes indicar el club del usuario' });
-        }
-    // Validar longitud mínima de contraseña
-    if (!password || password.length < 8) {
-      return res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres' });
-    }
+if (
+    !requesterIsSuperadmin &&
+    clubCode !== undefined &&
+    clubCode !== requester.clubCode
+) {
+    return res.status(403).json({
+        error: 'No puedes crear usuarios en otro club'
+    });
+}
+
+const targetClubCode = requesterIsSuperadmin
+    ? clubCode
+    : requester.clubCode;
+
+if (
+    typeof targetClubCode !== 'string' ||
+    targetClubCode.trim().length === 0 ||
+    targetClubCode !== targetClubCode.trim()
+) {
+    return res.status(400).json({
+        error: 'El código del club no es válido'
+    });
+}
+
+if (isReservedClubCode(targetClubCode)) {
+    return res.status(403).json({
+        error: 'No se pueden crear usuarios en el club reservado SUPERADMIN'
+    });
+}
+
+const { data: targetClub, error: targetClubError } = await supabase
+    .from('clubs')
+    .select('club_code')
+    .eq('club_code', targetClubCode)
+    .maybeSingle();
+
+if (targetClubError) {
+    throw targetClubError;
+}
+
+if (!targetClub) {
+    return res.status(404).json({
+        error: 'El club indicado no existe'
+    });
+}
     const hashedPassword = await hashPassword(password);
 
-    const { data, error } = await supabase
-      .from('users')
-      .insert({
-        username,
-        password: hashedPassword,
-        club_code: targetClubCode,
-        role,
-        full_name: fullName || null,
-        email: email || null,
-        dni: dni || null,
-        address: address || null,
-        phone: phone || null,
-        km: km ? parseInt(km) : null
-      })
-      .select()
-      .single();
+    const { data, error } = await supabase.rpc('crear_usuario_seguro', {
+      p_solicitante: requester.username,
+      p_username: username,
+      p_password_hash: hashedPassword,
+      p_club_code: targetClubCode,
+      p_role: role,
+      p_full_name: fullName || null,
+      p_email: email || null,
+      p_dni: dni || null,
+      p_address: address || null,
+      p_phone: phone || null,
+      p_km: normalizedKm
+    });
 
     if (error) throw error;
 
-    res.status(201).json({ message: 'Usuario creado exitosamente', user: mapUserForClient(data, true) });
+    if (
+      data?.success !== true ||
+      data.user?.username !== username ||
+      data.user?.club_code !== targetClubCode ||
+      data.user?.role !== role ||
+      data.user?.active !== true
+    ) {
+      logSafeError('Respuesta no válida de crear_usuario_seguro', {
+        code: 'RPC_RESPONSE_INVALID'
+      });
+      return res.status(500).json({
+        error: 'No se pudo crear el usuario'
+      });
+    }
+
+    return res.status(201).json({
+      message: 'Usuario creado exitosamente',
+      user: mapUserForClient(data.user, true)
+    });
   } catch (error) {
-    console.error('Error al crear usuario:', error);
-    res.status(400).json({ error: 'Error al crear usuario: ' + error.message });
-  }
+    if (error?.code === 'P0002') {
+      logSafeError('Error al crear usuario:', error);
+      return res.status(404).json({
+        error: 'El club indicado no existe'
+      });
+    }
+
+    if (
+      ['22023', '40001', '40P01', '42501', '23503', '23505', '23514', '55000']
+        .includes(error?.code)
+    ) {
+      return respondUserRpcError(
+        res,
+        error,
+        'Error al crear usuario',
+        'error'
+      );
+    }
+
+    logSafeError('Error al crear usuario:', error);
+    return res.status(500).json({
+      error: 'No se pudo crear el usuario'
+    });
+}
 });
 
 app.put('/api/users/:username', requireAuthenticated, requireSelfOrRole('username', ['lider', 'administrador']), async (req, res) => {
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+    return res.status(400).json({
+        error: 'Datos de usuario no válidos'
+    });
+}
   const oldUsername = req.params.username;
   const { username: newUsername, password, clubCode, role, fullName, email, dni, address, phone, km } = req.body || {};
   const requester = req.requester || getRequesterIdentity(req);
   const isLeader = requester.role === 'lider';
   const requesterIsSuperadmin = isSuperadmin(requester);
+  if (newUsername !== undefined && newUsername !== oldUsername) {
+    if (!isValidUsername(newUsername)) {
+        return res.status(400).json({
+            error: 'El nuevo nombre de usuario no es válido'
+        });
+    }
+
+    if (newUsername.toLowerCase() === 'superadmin') {
+        return res.status(403).json({
+            error: 'Nombre de usuario reservado'
+        });
+    }
+}
 
   try {
     const { data: targetUser, error: targetUserError } = await supabase
       .from('users')
-      .select('username, club_code, role')
+      .select('username, club_code, role, full_name, email, dni, address, phone, km, left_at, active')
       .eq('username', oldUsername)
       .maybeSingle();
 
@@ -1274,6 +2120,29 @@ app.put('/api/users/:username', requireAuthenticated, requireSelfOrRole('usernam
         error: 'No tienes permisos para modificar usuarios de otro club'
       });
     }
+    // Proteger la jerarquía de permisos entre usuarios.
+const isSelf = requester.username === oldUsername;
+
+if (!requesterIsSuperadmin && !isSelf) {
+    if (
+        targetUser.role === 'lider' ||
+        targetUser.username.toLowerCase() === 'superadmin' ||
+        targetUser.club_code.toUpperCase() === 'SUPERADMIN'
+    ) {
+        return res.status(403).json({
+            error: 'No tienes permisos para modificar este usuario'
+        });
+    }
+
+    if (
+        requester.role === 'administrador' &&
+        targetUser.role !== 'voluntario'
+    ) {
+        return res.status(403).json({
+            error: 'No tienes permisos para modificar este usuario'
+        });
+    }
+}
     // Proteger la identidad estructural de la cuenta superadmin.
     if (oldUsername === 'superadmin') {
       if (newUsername !== undefined && newUsername !== 'superadmin') {
@@ -1295,99 +2164,156 @@ app.put('/api/users/:username', requireAuthenticated, requireSelfOrRole('usernam
       }
     }
 
-    // Si se proporciona una nueva contraseña, validarla
-    if (password !== undefined) {
-      if (password.length < 8) {
-        return res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres' });
-      }
+    // Validar contraseña únicamente si se proporciona
+if (password !== undefined && !isValidNewPassword(password)) {
+    return res.status(400).json({
+        error: 'La contraseña debe tener al menos 8 caracteres y un máximo de 72 bytes'
+    });
+}
+
+// Validar datos personales
+if (
+    !isValidOptionalText(fullName, 200) ||
+    !isValidOptionalEmail(email) ||
+    !isValidOptionalText(dni, 30) ||
+    !isValidOptionalText(address, 500) ||
+    !isValidOptionalText(phone, 40)
+) {
+    return res.status(400).json({
+        error: 'Los datos personales no son válidos'
+    });
+}
+
+// Validar kilómetros únicamente si se proporcionan
+let normalizedKm;
+
+if (km !== undefined) {
+    try {
+        normalizedKm = normalizeUserKm(km);
+    } catch {
+        return res.status(400).json({
+            error: 'Los kilómetros deben ser un número entero no negativo'
+        });
     }
-
-    // Si se proporciona un nuevo username diferente al actual
-    if (newUsername && newUsername !== oldUsername) {
-      if (!isLeader) {
-        return res.status(403).json({ error: 'No tienes permisos para cambiar el nombre de usuario' });
-      }
-
-      // Verificar si el nuevo username ya existe
-      const { data: existingUser } = await supabase
-        .from('users')
-        .select('username')
-        .eq('username', newUsername)
-        .maybeSingle();
-
-      if (existingUser) {
-        return res.status(400).json({ error: 'El nombre de usuario ya está en uso' });
-      }
-
-      const updateData = {
-        username: newUsername
-      };
-
-      if (password !== undefined) {
-        updateData.password = await hashPassword(password);
-      }
-      const { data: updatedUser, error: updateError } = await supabase
-        .from('users')
-        .update(updateData)
-        .eq('username', oldUsername)
-        .select()
-        .single();
-
-      if (updateError) throw updateError;
-
-      return res.json({
-        message: 'Usuario actualizado exitosamente',
-        user: mapUserForClient(updatedUser, true)
-      });
-    }
+}
+   // El nombre de usuario es un identificador permanente.
+if (newUsername !== undefined && newUsername !== oldUsername) {
+    return res.status(409).json({
+        error: 'El nombre de usuario no se puede modificar'
+    });
+}
 
     // Si no se cambia el username, solo actualizar los campos proporcionados
     const updateData = {};
     if (password !== undefined) updateData.password = await hashPassword(password);
 
-    // Solo líder puede cambiar rol y club_code.
-    // El superadmin puede gestionar usuarios de cualquier club.
-    if (isLeader && clubCode !== undefined) {
-      if (!requesterIsSuperadmin && clubCode !== requester.clubCode) {
-        return res.status(403).json({
-          error: 'No puedes cambiar un usuario a otro club'
-        });
-      }
-
-      updateData.club_code = requesterIsSuperadmin
-        ? clubCode
-        : requester.clubCode;
-    }
-
-    if (isLeader && role !== undefined) {
-      const allowedRoles = ['lider', 'administrador', 'voluntario'];
-
-      if (!allowedRoles.includes(role)) {
+    // Proteger los cambios de club.
+if (clubCode !== undefined) {
+    if (
+        typeof clubCode !== 'string' ||
+        clubCode.trim().length === 0 ||
+        clubCode !== clubCode.trim()
+    ) {
         return res.status(400).json({
-          error: 'Rol no válido'
+            error: 'El código del club no es válido'
         });
-      }
-
-      if (
-        role === 'lider' &&
-        targetUser.role !== 'lider' &&
-        !requesterIsSuperadmin
-      ) {
-        return res.status(403).json({
-          error: 'Solo el superadministrador puede asignar el rol de líder'
-        });
-      }
-
-      updateData.role = role;
     }
 
+    if (clubCode !== targetUser.club_code) {
+        if (!requesterIsSuperadmin) {
+            return res.status(403).json({
+                error: 'No tienes permisos para cambiar el club del usuario'
+            });
+        }
 
+        return res.status(409).json({
+            error: 'El traslado de usuarios entre clubes requiere un procedimiento seguro'
+        });
+    }
+}
+
+    // Validar los cambios de rol; la escritura se delega a la RPC segura.
+const roleChanged = role !== undefined && role !== targetUser.role;
+
+if (role !== undefined) {
+    const allowedRoles = ['lider', 'administrador', 'voluntario'];
+
+    if (!allowedRoles.includes(role)) {
+        return res.status(400).json({
+            error: 'Rol no válido'
+        });
+    }
+
+    if (roleChanged) {
+        if (!isLeader) {
+            return res.status(403).json({
+                error: 'No tienes permisos para cambiar el rol'
+            });
+        }
+
+        if (isSelf) {
+            return res.status(403).json({
+                error: 'No puedes modificar tu propio rol'
+            });
+        }
+
+        if (role === 'lider' && !requesterIsSuperadmin) {
+            return res.status(403).json({
+                error: 'Solo el superadministrador puede asignar el rol de líder'
+            });
+        }
+        if (
+            [password, fullName, email, dni, address, phone, km]
+                .some(value => value !== undefined)
+        ) {
+            return res.status(409).json({
+                error: 'No se puede combinar un cambio de rol con cambios de perfil'
+            });
+        }
+    }
+}
     if (fullName !== undefined) updateData.full_name = fullName;
     if (email !== undefined) updateData.email = email;
     if (dni !== undefined) updateData.dni = dni;
     if (address !== undefined) updateData.address = address;
     if (phone !== undefined) updateData.phone = phone;
-    if (km !== undefined) updateData.km = km ? parseInt(km) : null;
+    if (km !== undefined) updateData.km = normalizedKm;
+
+    if (roleChanged) {
+      const { data: roleResult, error: roleError } = await supabase.rpc(
+        'cambiar_rol_usuario_seguro',
+        {
+          p_solicitante: requester.username,
+          p_username: oldUsername,
+          p_nuevo_rol: role
+        }
+      );
+      if (roleError) {
+        return respondUserRpcError(
+          res,
+          roleError,
+          'Error en cambiar_rol_usuario_seguro',
+          'error'
+        );
+      }
+      if (
+        roleResult?.success !== true ||
+        roleResult.username !== oldUsername ||
+        roleResult.role !== role
+      ) {
+        logSafeError('Respuesta no válida de cambiar_rol_usuario_seguro', {
+          code: 'RPC_RESPONSE_INVALID'
+        });
+        return res.status(500).json({
+          error: 'No se pudo confirmar la actualización del usuario'
+        });
+      }
+
+      return res.json({
+        message: 'Usuario actualizado exitosamente',
+        user: mapUserForClient({ ...targetUser, role }, true)
+      });
+    }
 
     if (Object.keys(updateData).length === 0) {
       const { data: unchangedUser, error: unchangedError } = await supabase
@@ -1412,70 +2338,24 @@ app.put('/api/users/:username', requireAuthenticated, requireSelfOrRole('usernam
 
     res.json({ message: 'Usuario actualizado exitosamente', user: mapUserForClient(data, true) });
   } catch (error) {
-    console.error('Error al actualizar usuario:', error);
-    res.status(400).json({ error: 'Error al actualizar usuario: ' + error.message });
-  }
+    logSafeError('Error al actualizar usuario:', error);
+
+    if (error?.code === '23505') {
+        return res.status(409).json({
+            error: 'Los datos coinciden con otro registro existente'
+        });
+    }
+
+    return res.status(500).json({
+        error: 'No se pudo actualizar el usuario'
+    });
+}
 });
 
-app.delete('/api/users/:username', requireRole(['lider']), async (req, res) => {
-  try {
-    const requester = req.requester || getRequesterIdentity(req);
-    if (!requester.clubCode) {
-      return res.status(403).json({
-        message: 'No se ha podido identificar el club del usuario'
-      });
-    }
-
-    const { data: targetUser, error: fetchError } = await supabase
-      .from('users')
-      .select('username, club_code, revoke_token_hash')
-      .eq('username', req.params.username)
-      .maybeSingle();
-
-    if (fetchError) {
-      throw fetchError;
-    }
-
-    if (!targetUser) {
-      return res.status(404).json({
-        message: 'Usuario no encontrado'
-      });
-    }
-    const requesterIsSuperadmin = isSuperadmin(requester);
-
-    if (targetUser.username === 'superadmin') {
-      return res.status(403).json({
-        message: 'La cuenta de superadministrador no puede eliminarse'
-      });
-    }
-
-    if (!requesterIsSuperadmin && targetUser.club_code !== requester.clubCode) {
-      return res.status(403).json({
-        message: 'No tienes permisos para eliminar usuarios de otro club'
-      });
-    }
-
-    let deleteQuery = supabase
-      .from('users')
-      .delete()
-      .eq('username', req.params.username);
-
-    if (!requesterIsSuperadmin) {
-      deleteQuery = deleteQuery.eq('club_code', requester.clubCode);
-    }
-
-    const { error } = await deleteQuery;
-
-    if (error) throw error;
-
-    res.json({ message: 'Usuario eliminado exitosamente' });
-  } catch (error) {
-    console.error('Error al eliminar usuario:', error);
-    res.status(500).json({
-      message: 'Error al eliminar usuario',
-      error: error.message
-    });
-  }
+app.delete('/api/users/:username', requireAuthenticated, (_req, res) => {
+  return res.status(410).json({
+    message: 'La eliminación directa de usuarios está deshabilitada'
+  });
 });
 
 // Eliminar permanentemente un ex-miembro junto con todos sus formularios
@@ -1483,69 +2363,39 @@ app.delete('/api/users/:username/permanent', requireRole(['lider', 'administrado
   try {
     const { username } = req.params;
     const requester = req.requester || getRequesterIdentity(req);
-    const requesterIsSuperadmin = isSuperadmin(requester);
+    if (!requester.username) {
+      return res.status(401).json({ message: 'Autenticación requerida' });
+    }
 
-    if (!requester.clubCode) {
-      return res.status(403).json({
-        message: 'No se ha podido identificar el club del usuario'
+    const { data, error } = await supabase.rpc('eliminar_usuario_seguro', {
+      p_solicitante: requester.username,
+      p_username: username
+    });
+    if (error) {
+      return respondUserRpcError(
+        res,
+        error,
+        'Error en eliminar_usuario_seguro'
+      );
+    }
+    if (data?.success !== true || data.codigo !== 'ELIMINADO') {
+      logSafeError('Respuesta no válida de eliminar_usuario_seguro', {
+        code: 'RPC_RESPONSE_INVALID'
+      });
+      return res.status(500).json({
+        message: 'No se pudo confirmar la eliminación del usuario'
       });
     }
 
-    // Verificar que el usuario existe y tiene left_at
-    const { data: userData, error: fetchError } = await supabase
-      .from('users')
-      .select('username, left_at, club_code')
-      .eq('username', username)
-      .maybeSingle();
-
-    if (fetchError) {
-      throw fetchError;
-    }
-
-    if (!userData) {
-      return res.status(404).json({ message: 'Usuario no encontrado' });
-    }
-
-    if (username === 'superadmin') {
-      return res.status(403).json({
-        message: 'La cuenta de superadministrador no puede eliminarse permanentemente'
-      });
-    }
-
-    if (!requesterIsSuperadmin && userData.club_code !== requester.clubCode) {
-      return res.status(403).json({
-        message: 'No tienes permisos para eliminar permanentemente usuarios de otro club'
-      });
-    }
-
-    if (!userData.left_at) {
-      return res.status(400).json({
-        message: 'Solo se pueden eliminar permanentemente ex-miembros dados de baja'
-      });
-    }
-    // Eliminar el usuario
-    let deleteQuery = supabase
-      .from('users')
-      .delete()
-      .eq('username', username);
-
-    if (!requesterIsSuperadmin) {
-      deleteQuery = deleteQuery.eq('club_code', requester.clubCode);
-    }
-
-    const { error: deleteError } = await deleteQuery;
-
-    if (deleteError) throw deleteError;
-
-    res.json({
-      message: `Usuario ${username} y sus formularios eliminados permanentemente`
+    return res.json({
+      message: `Usuario ${username} y sus formularios eliminados. Los justificantes se procesarán posteriormente mediante la cola segura.`
     });
   } catch (error) {
-    console.error('Error al eliminar usuario permanentemente:', error);
-    res.status(500).json({
-      message: 'Error al eliminar usuario',
-      error: error.message
-    });
+    return respondUserRpcError(
+      res,
+      error,
+      'Error al eliminar usuario permanentemente'
+    );
   }
 });
 
@@ -1553,200 +2403,82 @@ app.delete('/api/users/:username/permanent', requireRole(['lider', 'administrado
 app.patch('/api/users/:username/toggle-access', requireRole(['lider', 'administrador']), async (req, res) => {
   try {
     const { username } = req.params;
-    const requester = req.requester || getRequesterIdentity(req);
-    const requesterIsSuperadmin = isSuperadmin(requester);
-
-    if (!requester.clubCode) {
-      return res.status(403).json({
-        message: 'No se ha podido identificar el club del usuario'
+    const data = await callUserStateRpc(
+      req,
+      res,
+      username,
+      'toggle_access'
+    );
+    if (!data) return;
+    if (typeof data.active !== 'boolean') {
+      logSafeError('Respuesta no válida de cambio de acceso', {
+        code: 'RPC_RESPONSE_INVALID'
       });
-    }
-    // Obtener el estado actual
-    const { data: userData, error: fetchError } = await supabase
-      .from('users')
-      .select('active, club_code')
-      .eq('username', username)
-      .maybeSingle();
-
-    if (fetchError) {
-      throw fetchError;
-    }
-
-    if (!userData) {
-      return res.status(404).json({ message: 'Usuario no encontrado' });
-    }
-    if (username === 'superadmin') {
-      return res.status(403).json({
-        message: 'No se puede modificar el acceso de la cuenta de superadministrador'
+      return res.status(500).json({
+        message: 'No se pudo confirmar el cambio de acceso'
       });
     }
 
-    if (!requesterIsSuperadmin && userData.club_code !== requester.clubCode) {
-      return res.status(403).json({
-        message: 'No tienes permisos para cambiar el acceso de usuarios de otro club'
-      });
-    }
-    // Alternar el estado activo
-    const newActiveState = userData.active === false ? true : false;
-    
-    let updateQuery = supabase
-      .from('users')
-      .update({ active: newActiveState })
-      .eq('username', username);
-
-    if (!requesterIsSuperadmin) {
-      updateQuery = updateQuery.eq('club_code', requester.clubCode);
-    }
-
-    const { data, error } = await updateQuery
-      .select()
-      .single();
-
-    if (error) throw error;
-
-    res.json({ 
-      message: `Acceso ${newActiveState ? 'permitido' : 'denegado'} exitosamente`, 
-      active: newActiveState 
+    return res.json({
+      message: `Acceso ${data.active ? 'permitido' : 'denegado'} exitosamente`,
+      active: data.active
     });
   } catch (error) {
-    console.error('Error al cambiar estado de acceso:', error);
-    res.status(500).json({ message: 'Error al cambiar estado de acceso', error: error.message });
+    return respondUserRpcError(
+      res,
+      error,
+      'Error al cambiar estado de acceso'
+    );
   }
 });
 // Dar de baja a un usuario del club (sin borrar)
 app.patch('/api/users/:username/leave', requireRole(['lider', 'administrador']), async (req, res) => {
   try {
     const { username } = req.params;
-    const requester = req.requester || getRequesterIdentity(req);
-    const requesterIsSuperadmin = isSuperadmin(requester);
-    const madridDateParts = new Intl.DateTimeFormat('en-GB', {
+    const data = await callUserStateRpc(req, res, username, 'leave');
+    if (!data) return;
+
+    if (!data.left_at || Number.isNaN(new Date(data.left_at).getTime())) {
+      logSafeError('Respuesta no válida de baja de usuario', {
+        code: 'RPC_RESPONSE_INVALID'
+      });
+      return res.status(500).json({
+        message: 'No se pudo confirmar la baja del usuario'
+      });
+    }
+
+    const parts = new Intl.DateTimeFormat('en-GB', {
       timeZone: 'Europe/Madrid',
       year: 'numeric',
       month: '2-digit',
       day: '2-digit'
-    }).formatToParts(new Date());
-
-    const madridDate = Object.fromEntries(
-      madridDateParts.map(({ type, value }) => [type, value])
+    }).formatToParts(new Date(data.left_at));
+    const dateParts = Object.fromEntries(
+      parts.map(({ type, value }) => [type, value])
     );
+    const leftAt = `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
 
-    const today = `${madridDate.year}-${madridDate.month}-${madridDate.day}`;
-
-    if (!requester.clubCode) {
-      return res.status(403).json({
-        message: 'No se ha podido identificar el club del usuario'
-      });
-    }
-
-    const { data: userData, error: fetchError } = await supabase
-      .from('users')
-      .select('username, club_code')
-      .eq('username', username)
-      .maybeSingle();
-
-    if (fetchError) {
-      throw fetchError;
-    }
-
-    if (!userData) {
-      return res.status(404).json({
-        message: 'Usuario no encontrado'
-      });
-    }
-
-    if (username === 'superadmin') {
-      return res.status(403).json({
-        message: 'La cuenta de superadministrador no puede darse de baja'
-      });
-    }
-
-    if (!requesterIsSuperadmin && userData.club_code !== requester.clubCode) {
-      return res.status(403).json({
-        message: 'No tienes permisos para dar de baja usuarios de otro club'
-      });
-    }
-
-    let updateQuery = supabase
-      .from('users')
-      .update({ left_at: today })
-      .eq('username', username);
-
-    if (!requesterIsSuperadmin) {
-      updateQuery = updateQuery.eq('club_code', requester.clubCode);
-    }
-
-    const { error } = await updateQuery;
-
-    if (error) throw error;
-
-    res.json({ message: 'Usuario dado de baja del club', leftAt: today });
-      } catch (error) {
-        res.status(500).json({
-          message: 'Error al dar de baja',
-          error: error.message
-        });
-      }
+    return res.json({
+      message: 'Usuario dado de baja del club',
+      leftAt
     });
+  } catch (error) {
+    return respondUserRpcError(res, error, 'Error al dar de baja');
+  }
+});
 
 // Readmitir a un usuario al club
 app.patch('/api/users/:username/readmit', requireRole(['lider', 'administrador']), async (req, res) => {
   try {
     const { username } = req.params;
-    const requester = req.requester || getRequesterIdentity(req);
-    const requesterIsSuperadmin = isSuperadmin(requester);
+    const data = await callUserStateRpc(req, res, username, 'readmit');
+    if (!data) return;
 
-    if (!requester.clubCode) {
-      return res.status(403).json({
-        message: 'No se ha podido identificar el club del usuario'
-      });
-    }
-
-    const { data: userData, error: fetchError } = await supabase
-      .from('users')
-      .select('username, club_code')
-      .eq('username', username)
-      .maybeSingle();
-
-    if (fetchError) {
-      throw fetchError;
-    }
-
-    if (!userData) {
-      return res.status(404).json({
-        message: 'Usuario no encontrado'
-      });
-    }
-
-    if (username === 'superadmin') {
-      return res.status(403).json({
-        message: 'La cuenta de superadministrador no puede readmitirse'
-      });
-    }
-
-    if (!requesterIsSuperadmin && userData.club_code !== requester.clubCode) {
-      return res.status(403).json({
-        message: 'No tienes permisos para readmitir usuarios de otro club'
-      });
-    }
-
-    let updateQuery = supabase
-      .from('users')
-      .update({ left_at: null })
-      .eq('username', username);
-
-    if (!requesterIsSuperadmin) {
-      updateQuery = updateQuery.eq('club_code', requester.clubCode);
-    }
-
-    const { error } = await updateQuery;
-
-    if (error) throw error;
-
-    res.json({ message: 'Usuario readmitido en el club' });
-      } catch (error) {
-        res.status(500).json({ message: 'Error al readmitir', error: error.message });
-      }
-    });
+    return res.json({ message: 'Usuario readmitido en el club' });
+  } catch (error) {
+    return respondUserRpcError(res, error, 'Error al readmitir');
+  }
+});
 
 // ========== CLUBES ==========
 app.get('/api/clubs/me', requireAuthenticated, async (req, res) => {
@@ -1775,10 +2507,10 @@ app.get('/api/clubs/me', requireAuthenticated, async (req, res) => {
 
     res.json(data);
   } catch (error) {
-    console.error('Error al obtener el club del usuario:', error);
+    logSafeError('Error al obtener el club del usuario:', error);
     res.status(500).json({
       message: 'Error al obtener el club',
-      error: error.message
+      error: 'Error interno del servidor'
     });
   }
 });
@@ -1793,14 +2525,15 @@ app.get('/api/clubs', requireSuperadmin, async (req, res) => {
 
     res.json(data);
   } catch (error) {
-    console.error('Error al obtener clubes:', error);
-    res.status(500).json({ message: 'Error al obtener clubes', error: error.message });
+    logSafeError('Error al obtener clubes:', error);
+    res.status(500).json({ message: 'Error al obtener clubes', error: 'Error interno del servidor' });
   }
 });
 // Subir o sustituir el escudo de un club
 app.post(
   '/api/clubs/:club_code/shield',
   requireSuperadmin,
+  protectReservedClub,
   clubShieldUpload.single('shield'),
   async (req, res) => {
     try {
@@ -1832,15 +2565,48 @@ app.post(
         });
       }
 
+      const oldFilePath = club.shield_url
+        ? getClubShieldStoragePath(club.shield_url, club_code)
+        : null;
+
+      if (club.shield_url && !oldFilePath) {
+        return res.status(409).json({
+          message: 'El escudo existente tiene una referencia no válida'
+        });
+      }
+
       const extensionByMime = {
         'image/jpeg': 'jpg',
         'image/png': 'png',
         'image/webp': 'webp'
       };
 
-      const extension = extensionByMime[req.file.mimetype];
-      const filePath = `shields/${club_code}-${Date.now()}.${extension}`;
+      if (!/^[a-zA-Z0-9_-]+$/.test(club_code)) {
+        return res.status(400).json({
+          message: 'El código del club no es válido para almacenar escudos'
+        });
+      }
 
+      const extension = extensionByMime[req.file.mimetype];
+      const filePath = `shields/${club_code}-${crypto.randomUUID()}.${extension}`;
+            const { data: shieldOperation, error: operationError } =
+        await supabase
+          .from('operaciones_escudos')
+          .insert({
+            club_code: club_code,
+            storage_path: filePath,
+            estado: 'pendiente'
+          })
+          .select('id')
+          .single();
+
+      if (operationError) {
+        throw operationError;
+      }
+
+      if (!shieldOperation?.id) {
+        throw new Error('OPERACION_ESCUDO_NO_REGISTRADA');
+      }
       const { error: uploadError } = await supabase.storage
         .from(CLUB_ASSETS_BUCKET)
         .upload(filePath, req.file.buffer, {
@@ -1859,51 +2625,45 @@ app.post(
 
       const newShieldUrl = publicUrlData.publicUrl;
 
-      const { data: updatedClub, error: updateError } = await supabase
-        .from('clubs')
-        .update({ shield_url: newShieldUrl })
-        .eq('club_code', club_code)
-        .select()
-        .single();
+            const { data: confirmation, error: confirmationError } =
+        await supabase.rpc('confirmar_escudo_seguro', {
+          p_operacion_id: shieldOperation.id,
+          p_club_code: club_code,
+          p_url_anterior: club.shield_url,
+          p_url_nueva: newShieldUrl,
+          p_storage_origin: new URL(process.env.SUPABASE_URL).origin
+        });
 
-      if (updateError) {
-        await supabase.storage
-          .from(CLUB_ASSETS_BUCKET)
-          .remove([filePath]);
-
-        throw updateError;
+      if (confirmationError) {
+        throw confirmationError;
       }
-      // Eliminar el escudo anterior después de guardar correctamente el nuevo
-      if (club.shield_url) {
-        try {
-          const oldUrl = new URL(club.shield_url);
-          const marker = `/storage/v1/object/public/${CLUB_ASSETS_BUCKET}/`;
-          const markerIndex = oldUrl.pathname.indexOf(marker);
 
-          if (markerIndex !== -1) {
-            const oldFilePath = decodeURIComponent(
-              oldUrl.pathname.slice(markerIndex + marker.length)
-            );
-
-            if (oldFilePath && oldFilePath !== filePath) {
-              const { error: deleteOldError } = await supabase.storage
-                .from(CLUB_ASSETS_BUCKET)
-                .remove([oldFilePath]);
-
-              if (deleteOldError) {
-                console.error(
-                  'No se pudo eliminar el escudo anterior:',
-                  deleteOldError
-                );
-              }
-            }
-          }
-        } catch (error) {
-          console.error(
-            'No se pudo procesar la URL del escudo anterior:',
-            error
-          );
+      if (confirmation?.estado !== 'OK') {
+        if ([
+  'CONFLICTO_CONCURRENCIA',
+  'OPERACION_NO_VALIDA',
+  'URL_ANTERIOR_NO_VALIDA',
+  'RUTA_ANTERIOR_NO_VALIDA',
+  'OPERACION_ANTERIOR_NO_VALIDA'
+].includes(confirmation?.estado)) {
+          return res.status(409).json({
+            message: 'El escudo ha cambiado durante la operacion. Recarga los datos.'
+          });
         }
+
+        if (confirmation?.estado === 'CLUB_NO_ENCONTRADO') {
+          return res.status(404).json({
+            message: 'Club no encontrado'
+          });
+        }
+
+        throw new Error('CONFIRMACION_ESCUDO_NO_COMPLETADA');
+      }
+
+      const updatedClub = confirmation.club;
+
+      if (!updatedClub) {
+        throw new Error('CONFIRMACION_ESCUDO_SIN_CLUB');
       }
 
       res.json({
@@ -1911,16 +2671,16 @@ app.post(
         club: updatedClub
       });
     } catch (error) {
-      console.error('Error al actualizar el escudo del club:', error);
+      logSafeError('Error al actualizar el escudo del club:', error);
       res.status(500).json({
         message: 'Error al actualizar el escudo del club',
-        error: error.message
+        error: 'Error interno del servidor'
       });
     }
   }
 );
 // Eliminar el escudo de un club
-app.delete('/api/clubs/:club_code/shield', requireSuperadmin, async (req, res) => {
+app.delete('/api/clubs/:club_code/shield', requireSuperadmin, protectReservedClub, async (req, res) => {
   try {
     const { club_code } = req.params;
 
@@ -1944,66 +2704,104 @@ app.delete('/api/clubs/:club_code/shield', requireSuperadmin, async (req, res) =
       });
     }
 
-    const oldUrl = new URL(club.shield_url);
-    const marker = `/storage/v1/object/public/${CLUB_ASSETS_BUCKET}/`;
-    const markerIndex = oldUrl.pathname.indexOf(marker);
+    const oldFilePath = getClubShieldStoragePath(
+      club.shield_url,
+      club_code
+    );
 
-    if (markerIndex === -1) {
-      return res.status(400).json({
-        message: 'La URL del escudo no pertenece al almacenamiento de GestDeVol'
+    if (!oldFilePath) {
+      return res.status(409).json({
+        message: 'El escudo existente tiene una referencia no válida'
       });
     }
 
-    const oldFilePath = decodeURIComponent(
-      oldUrl.pathname.slice(markerIndex + marker.length)
-    );
+        const { data: result, error: unlinkError } =
+      await supabase.rpc('desvincular_escudo_seguro', {
+        p_club_code: club_code,
+        p_url_anterior: club.shield_url,
+        p_storage_path: oldFilePath,
+        p_storage_origin: new URL(process.env.SUPABASE_URL).origin
+      });
 
-    const { error: storageError } = await supabase.storage
-      .from(CLUB_ASSETS_BUCKET)
-      .remove([oldFilePath]);
+    if (unlinkError) {
+      throw unlinkError;
+    }
 
-    if (storageError) throw storageError;
+    if (result?.estado === 'CLUB_NO_ENCONTRADO') {
+      return res.status(404).json({
+        message: 'Club no encontrado'
+      });
+    }
 
-    const { data: updatedClub, error: updateError } = await supabase
-      .from('clubs')
-      .update({ shield_url: null })
-      .eq('club_code', club_code)
-      .select()
-      .single();
+    if ([
+      'CONFLICTO_CONCURRENCIA',
+      'OPERACION_NO_VALIDA',
+      'RUTA_NO_VALIDA',
+      'URL_NO_VALIDA'
+    ].includes(result?.estado)) {
+      return res.status(409).json({
+        message: 'No se puede desvincular el escudo. Recarga los datos.'
+      });
+    }
 
-    if (updateError) throw updateError;
+    if (result?.estado !== 'OK' || !result.club) {
+      throw new Error('DESVINCULACION_ESCUDO_NO_COMPLETADA');
+    }
 
-    res.json({
-      message: 'Escudo eliminado correctamente',
+    const updatedClub = result.club;
+
+        res.json({
+      message: 'Escudo desvinculado correctamente',
+      cleanupPending: true,
       club: updatedClub
     });
   } catch (error) {
-    console.error('Error al eliminar el escudo del club:', error);
+    logSafeError('Error al eliminar el escudo del club:', error);
     res.status(500).json({
       message: 'Error al eliminar el escudo del club',
-      error: error.message
+      error: 'Error interno del servidor'
     });
   }
 });
 
 app.post('/api/clubs', requireSuperadmin, async (req, res) => {
   try {
+        if (
+      !req.body ||
+      typeof req.body !== 'object' ||
+      Array.isArray(req.body)
+    ) {
+      return res.status(400).json({
+        message: 'Datos del club no válidos'
+      });
+    }
     const { club_code, club_name, nom_presidente, dni_presidente,
         color_primary, color_secondary, text_color, accent_color } = req.body;
 
-    if (!club_code || !club_name) {
-      return res.status(400).json({ message: 'Código y nombre del club son requeridos' });
+    if (isReservedClubCode(club_code)) {
+      return res.status(403).json({
+        message: 'No se puede crear un club con el código reservado SUPERADMIN'
+      });
     }
-    console.log('Datos del club a guardar:', {
-  club_code,
-  club_name,
-  nom_presidente,
-  dni_presidente,
-  color_primary,
-  color_secondary,
-  text_color,
-  accent_color
-});
+    if (!isValidClubCode(club_code)) {
+  return res.status(400).json({
+    message: 'Código del club no válido'
+  });
+}
+
+if (!isValidClubName(club_name)) {
+  return res.status(400).json({
+    message: 'Nombre del club no válido'
+  });
+}
+
+const validationError = validateClubFields(req.body);
+
+if (validationError) {
+  return res.status(400).json({
+    message: validationError
+  });
+}
 
     const { data, error } = await supabase
       .from('clubs')
@@ -2017,20 +2815,59 @@ app.post('/api/clubs', requireSuperadmin, async (req, res) => {
   text_color:      text_color      || '#f5f5f5',
   accent_color:    accent_color    || '#26a69a'
 }])
-      .select()
+         .select()
       .single();
+
+    if (error?.code === '23505') {
+      return res.status(409).json({
+        message: 'El código del club ya existe, es equivalente a otro o ha sido retirado permanentemente'
+      });
+    }
 
     if (error) throw error;
 
     res.status(201).json(data);
   } catch (error) {
-    console.error('Error al crear club:', error);
-    res.status(500).json({ message: 'Error al crear club', error: error.message });
+    logSafeError('Error al crear club:', error);
+    res.status(500).json({ message: 'Error al crear club', error: 'Error interno del servidor' });
   }
 });
 
-app.patch('/api/clubs/:club_code', requireSuperadmin, async (req, res) => {
+app.patch('/api/clubs/:club_code', requireSuperadmin, protectReservedClub, async (req, res) => {
   try {
+        if (
+      !req.body ||
+      typeof req.body !== 'object' ||
+      Array.isArray(req.body)
+    ) {
+      return res.status(400).json({
+        message: 'Datos del club no válidos'
+      });
+    }
+        if (!isValidClubCode(req.params.club_code)) {
+      return res.status(400).json({
+        message: 'Código del club no válido'
+      });
+    }
+
+    if (
+      Object.prototype.hasOwnProperty.call(
+        req.body || {},
+        'club_code'
+      )
+    ) {
+      return res.status(400).json({
+        message: 'No se permite modificar el código del club'
+      });
+    }
+
+    const validationError = validateClubFields(req.body || {});
+
+    if (validationError) {
+      return res.status(400).json({
+        message: validationError
+      });
+    }
     const { club_name, nom_presidente, dni_presidente,
         color_primary, color_secondary, text_color, accent_color } = req.body;
     const updateData = {};
@@ -2063,48 +2900,86 @@ app.patch('/api/clubs/:club_code', requireSuperadmin, async (req, res) => {
 
     res.json(data[0]);
   } catch (error) {
-    console.error('Error al actualizar club:', error);
-    res.status(500).json({ message: 'Error al actualizar club', error: error.message });
+    logSafeError('Error al actualizar club:', error);
+    res.status(500).json({ message: 'Error al actualizar club', error: 'Error interno del servidor' });
   }
 });
 
-app.delete('/api/clubs/:club_code', requireSuperadmin, async (req, res) => {
+app.delete('/api/clubs/:club_code', requireSuperadmin, protectReservedClub, async (req, res) => {
   try {
-    if (req.params.club_code === 'SUPERADMIN') {
-      return res.status(403).json({
-        message: 'El club SUPERADMIN es un club del sistema y no puede eliminarse'
+    const { club_code } = req.params;
+
+    if (!isValidClubCode(club_code)) {
+      return res.status(400).json({
+        message: 'Código del club no válido'
       });
     }
-    const { count: userCount, error: userCountError } = await supabase
-      .from('users')
-      .select('*', { count: 'exact', head: true })
-      .eq('club_code', req.params.club_code);
 
-    if (userCountError) throw userCountError;
-
-    if (userCount > 0) {
-      return res.status(409).json({
-        message: 'No se puede eliminar el club porque todavía tiene usuarios asociados'
-      });
-    }
-    const { data, error } = await supabase
-      .from('clubs')
-      .delete()
-      .eq('club_code', req.params.club_code)
-      .select();
+    const { data: result, error } = await supabase.rpc(
+      'eliminar_club_seguro',
+      {
+        p_club_code: club_code,
+        p_storage_origin: new URL(process.env.SUPABASE_URL).origin
+      }
+    );
 
     if (error) throw error;
 
-    if (!data || data.length === 0) {
-      return res.status(404).json({
-        message: 'Club no encontrado'
-      });
+    switch (result?.estado) {
+      case 'CLUB_NO_VALIDO':
+        return res.status(400).json({
+          message: 'Código del club no válido'
+        });
+
+      case 'CLUB_RESERVADO':
+        return res.status(403).json({
+          message: 'No se puede eliminar el club reservado del sistema'
+        });
+
+      case 'CLUB_NO_ENCONTRADO':
+        return res.status(404).json({
+          message: 'Club no encontrado'
+        });
+
+      case 'USUARIOS_ASOCIADOS':
+        return res.status(409).json({
+          message: 'No se puede eliminar el club porque todavía tiene usuarios asociados'
+        });
+
+      case 'REFERENCIAS_ASOCIADAS':
+        return res.status(409).json({
+          message: 'El club todavía tiene referencias asociadas'
+        });
+
+      case 'ESCUDO_NO_VALIDO':
+        return res.status(409).json({
+          message: 'No se puede eliminar el club porque su escudo requiere revisión'
+        });
+
+      case 'OK':
+        if (
+          result.club_code !== club_code ||
+          typeof result.cleanup_pending !== 'boolean'
+        ) {
+          throw new Error('RESPUESTA_ELIMINACION_NO_VALIDA');
+        }
+
+        return res.json({
+          message: 'Club eliminado exitosamente',
+          cleanupPending: result.cleanup_pending
+        });
+
+      default:
+        throw new Error('ELIMINACION_CLUB_NO_COMPLETADA');
     }
 
-    res.json({ message: 'Club eliminado exitosamente' });
   } catch (error) {
-    console.error('Error al eliminar club:', error);
-    res.status(500).json({ message: 'Error al eliminar club', error: error.message });
+    logSafeError('Error al eliminar club:', error);
+
+    return res.status(500).json({
+      message: 'Error al eliminar club',
+      error: 'Error interno del servidor'
+    });
   }
 });
 
@@ -2228,7 +3103,7 @@ app.post(
         });
 
       if (uploadError) {
-        console.error('Error subiendo justificante a Storage:', uploadError);
+        logSafeError('Error subiendo justificante a Storage:', uploadError);
         return res.status(500).json({
           message: 'Error al subir el archivo'
         });
@@ -2246,7 +3121,7 @@ app.post(
         type: req.file.mimetype
       });
     } catch (error) {
-      console.error('Error procesando subida de justificante:', error);
+      logSafeError('Error procesando subida de justificante:', error);
       return res.status(500).json({
         message: 'Error al procesar el archivo'
       });
@@ -2373,7 +3248,7 @@ app.get(
         .createSignedUrl(storagePath, 60);
 
       if (error || !data?.signedUrl) {
-        console.error('Error generando URL temporal:', error);
+        logSafeError('Error generando URL temporal:', error);
         return res.status(500).json({
           message: 'No se pudo acceder al justificante'
         });
@@ -2384,7 +3259,7 @@ app.get(
         expiresIn: 60
       });
     } catch (error) {
-      console.error('Error accediendo al justificante:', error);
+      logSafeError('Error accediendo al justificante:', error);
       return res.status(500).json({
         message: 'Error al consultar el justificante'
       });
@@ -2458,7 +3333,7 @@ if (username !== 'all') {
 const { data: clubUsers, error: usersError } = await usersQuery;
 
 if (usersError) {
-  console.error('Error obteniendo voluntarios para ZIP:', usersError);
+  logSafeError('Error obteniendo voluntarios para ZIP:', usersError);
 
   return res.status(500).json({
     message: 'Error al consultar los voluntarios'
@@ -2491,7 +3366,7 @@ const { data: formulariosZIP, error: formulariosError } =
   await formulariosQuery;
 
 if (formulariosError) {
-  console.error('Error consultando formularios para ZIP:', formulariosError);
+  logSafeError('Error consultando formularios para ZIP:', formulariosError);
 
   return res.status(500).json({
     message: 'Error al consultar los formularios'
@@ -2525,10 +3400,19 @@ const { data: gastosDietasZIP, error: dietasError } =
 
 // Comprobar errores de Supabase
 if (transporteError || dietasError) {
-  console.error('Error consultando justificantes ZIP:', {
-    transporteError,
+  if (transporteError) {
+  logSafeError(
+    'Error consultando justificantes de transporte ZIP:',
+    transporteError
+  );
+}
+
+if (dietasError) {
+  logSafeError(
+    'Error consultando justificantes de dietas ZIP:',
     dietasError
-  });
+  );
+}
 
   return res.status(500).json({
     message: 'Error al consultar los justificantes'
@@ -2617,11 +3501,10 @@ for (const gasto of justificantesSegurosZIP) {
       .download(gasto.storagePath);
 
   if (descargaError || !archivo) {
-    console.warn(
-      'No se pudo descargar un justificante:',
-      gasto.storagePath,
-      descargaError
-    );
+    logSafeError(
+  'No se pudo descargar un justificante ZIP:',
+  descargaError
+);
     continue;
   }
 
@@ -2655,7 +3538,7 @@ const zip = new ZipArchive({
 });
 
 zip.on('error', error => {
-  console.error('Error creando ZIP:', error);
+  logSafeError('Error creando ZIP:', error);
   res.destroy(error);
 });
 
@@ -2681,7 +3564,7 @@ archivosZIP.forEach((archivo, index) => {
 await zip.finalize();
 
     } catch (error) {
-      console.error('Error descargando tickets ZIP:', error);
+      logSafeError('Error descargando tickets ZIP:', error);
 
       if (res.headersSent) {
         return res.destroy(error);
@@ -2734,8 +3617,8 @@ if (
     const { data: users, error: userError } = await usersQuery;
 
     if (userError) {
-      console.error('❌ Error al obtener usuarios:', userError);
-      return res.status(500).json({ message: 'Error al obtener usuarios', error: userError.message });
+      logSafeError('❌ Error al obtener usuarios:', userError);
+      return res.status(500).json({ message: 'Error al obtener usuarios', error: 'Error interno del servidor' });
     }
     
     console.log(`✓ ${users?.length || 0} usuarios encontrados`);
@@ -2770,10 +3653,10 @@ const { data: formularios, error: formError } = await formulariosQuery
   .order('month', { ascending: false });
 
     if (formError) {
-      console.error('❌ Error al obtener formularios:', formError);
+      logSafeError('❌ Error al obtener formularios:', formError);
       return res.status(500).json({
         message: 'Error al obtener formularios',
-        error: formError.message
+        error: 'Error interno del servidor'
       });
     }
 
@@ -2806,7 +3689,7 @@ const { data: formularios, error: formError } = await formulariosQuery
           .order('fecha', { ascending: true });
 
         if (desplazamientosError) {
-          console.error(`❌ Error al obtener desplazamientos para formulario ${form.id}:`, desplazamientosError);
+          logSafeError(`❌ Error al obtener desplazamientos para formulario ${form.id}:`, desplazamientosError);
           throw desplazamientosError;
         } else {
           matches = (desplazamientosData || []).map((desp) => ({
@@ -2819,12 +3702,12 @@ const { data: formularios, error: formError } = await formulariosQuery
 
         const { data: gastosTransporteData, error: gastosTransporteError } = await supabase
           .from('gastos_transporte')
-          .select('id, fecha, concepto, importe, archivo')
+          .select('id, fecha, concepto, importe, archivo, justificante_caducado_at')
           .eq('formulario_id', form.id)
           .order('fecha', { ascending: true });
 
         if (gastosTransporteError) {
-          console.error(`❌ Error al obtener gastos de transporte para formulario ${form.id}:`, gastosTransporteError);
+          logSafeError(`❌ Error al obtener gastos de transporte para formulario ${form.id}:`, gastosTransporteError);
           throw gastosTransporteError;
         } else {
           transportExpenses = (gastosTransporteData || []).map((gasto) => ({
@@ -2833,18 +3716,19 @@ const { data: formularios, error: formError } = await formulariosQuery
   concept: gasto.concepto,
   amount: gasto.importe?.toString() || '0',
   fileUrl: gasto.archivo || null,
-  url: gasto.archivo || null
+  url: gasto.archivo || null,
+justificanteCaducadoAt: gasto.justificante_caducado_at || null
 }));
         }
 
         const { data: gastosDietasData, error: gastosDietasError } = await supabase
           .from('gastos_dietas')
-          .select('id, fecha, concepto, importe, archivo')
+          .select('id, fecha, concepto, importe, archivo, justificante_caducado_at')
           .eq('formulario_id', form.id)
           .order('fecha', { ascending: true });
 
         if (gastosDietasError) {
-          console.error(`❌ Error al obtener gastos de dietas para formulario ${form.id}:`, gastosDietasError);
+          logSafeError(`❌ Error al obtener gastos de dietas para formulario ${form.id}:`, gastosDietasError);
           throw gastosDietasError;
         } else {
           dietExpenses = (gastosDietasData || []).map((gasto) => ({
@@ -2853,7 +3737,8 @@ const { data: formularios, error: formError } = await formulariosQuery
             concept: gasto.concepto,
             amount: gasto.importe?.toString() || '0',
             fileUrl: gasto.archivo || null,
-            url: gasto.archivo || null
+            url: gasto.archivo || null,
+justificanteCaducadoAt: gasto.justificante_caducado_at || null
           }));
         }
       }
@@ -2897,8 +3782,8 @@ const { data: formularios, error: formError } = await formulariosQuery
 
     res.json(formulariosFiltrados);
   } catch (error) {
-    console.error('❌ Error en /api/formularios:', error);
-    res.status(500).json({ message: 'Error al obtener formularios', error: error.message });
+    logSafeError('❌ Error en /api/formularios:', error);
+    res.status(500).json({ message: 'Error al obtener formularios', error: 'Error interno del servidor' });
   }
 });
 
@@ -3000,8 +3885,8 @@ app.get('/api/formularios/estado-mensual', requireRole(['lider', 'administrador'
       pendientes
     });
   } catch (error) {
-    console.error('❌ Error en /api/formularios/estado-mensual:', error);
-    res.status(500).json({ message: 'Error al obtener estado mensual de formularios', error: error.message });
+    logSafeError('❌ Error en /api/formularios/estado-mensual:', error);
+    res.status(500).json({ message: 'Error al obtener estado mensual de formularios', error: 'Error interno del servidor' });
   }
 });
 
@@ -3079,7 +3964,7 @@ app.get('/api/formularios/historial', requireAuthenticated, async (req, res) => 
 
     return res.json(resultado);
   } catch (error) {
-    console.error('Error consultando historial:', error);
+    logSafeError('Error consultando historial:', error);
     return res.status(500).json({
       message: 'Error al consultar historial de correcciones'
     });
@@ -3152,7 +4037,7 @@ app.patch('/api/formularios/historial/:id/revisar', requireAuthenticated, async 
       correccion: actualizada
     });
   } catch (error) {
-    console.error('Error revisando correcci?n:', error);
+    logSafeError('Error revisando correcci?n:', error);
     return res.status(500).json({ message: 'Error al revisar la correcci?n' });
   }
 });
@@ -3192,7 +4077,7 @@ app.get('/api/formularios/:username', requireAuthenticated, requireSelfOrRole('u
           .order('fecha', { ascending: true });
 
         if (desplazamientosError) {
-          console.error(`❌ Error al obtener desplazamientos para formulario ${form.id}:`, desplazamientosError);
+          logSafeError(`❌ Error al obtener desplazamientos para formulario ${form.id}:`, desplazamientosError);
           throw desplazamientosError;
         } else {
           matches = (desplazamientosData || []).map((desp) => ({
@@ -3205,12 +4090,12 @@ app.get('/api/formularios/:username', requireAuthenticated, requireSelfOrRole('u
 
         const { data: gastosTransporteData, error: gastosTransporteError } = await supabase
           .from('gastos_transporte')
-          .select('id, fecha, concepto, importe, archivo')
+          .select('id, fecha, concepto, importe, archivo, justificante_caducado_at')
           .eq('formulario_id', form.id)
           .order('fecha', { ascending: true });
 
         if (gastosTransporteError) {
-          console.error(`❌ Error al obtener gastos de transporte para formulario ${form.id}:`, gastosTransporteError);
+          logSafeError(`❌ Error al obtener gastos de transporte para formulario ${form.id}:`, gastosTransporteError);
           throw gastosTransporteError;
         } else {
           transportExpenses = (gastosTransporteData || []).map((gasto) => ({
@@ -3219,18 +4104,19 @@ app.get('/api/formularios/:username', requireAuthenticated, requireSelfOrRole('u
             concept: gasto.concepto,
             amount: gasto.importe?.toString() || '0',
             fileUrl: gasto.archivo || null,
-            url: gasto.archivo || null
+            url: gasto.archivo || null,
+justificanteCaducadoAt: gasto.justificante_caducado_at || null
           }));
         }
 
         const { data: gastosDietasData, error: gastosDietasError } = await supabase
           .from('gastos_dietas')
-          .select('id, fecha, concepto, importe, archivo')
+          .select('id, fecha, concepto, importe, archivo, justificante_caducado_at')
           .eq('formulario_id', form.id)
           .order('fecha', { ascending: true });
 
         if (gastosDietasError) {
-          console.error(`❌ Error al obtener gastos de dietas para formulario ${form.id}:`, gastosDietasError);
+          logSafeError(`❌ Error al obtener gastos de dietas para formulario ${form.id}:`, gastosDietasError);
           throw gastosDietasError;
         } else {
           dietExpenses = (gastosDietasData || []).map((gasto) => ({
@@ -3239,7 +4125,8 @@ app.get('/api/formularios/:username', requireAuthenticated, requireSelfOrRole('u
             concept: gasto.concepto,
             amount: gasto.importe?.toString() || '0',
             fileUrl: gasto.archivo || null,
-            url: gasto.archivo || null
+            url: gasto.archivo || null,
+justificanteCaducadoAt: gasto.justificante_caducado_at || null
           }));
         }
       }
@@ -3266,8 +4153,8 @@ app.get('/api/formularios/:username', requireAuthenticated, requireSelfOrRole('u
 
     res.json(formularios);
   } catch (error) {
-    console.error('Error al obtener formularios:', error);
-    res.status(500).json({ message: 'Error al obtener formularios', error: error.message });
+    logSafeError('Error al obtener formularios:', error);
+    res.status(500).json({ message: 'Error al obtener formularios', error: 'Error interno del servidor' });
   }
 });
 
@@ -3286,10 +4173,6 @@ app.post('/api/formularios', requireAuthenticated, async (req, res) => {
     residenceKm
   } = req.body;
   const requester = req.requester || getRequesterIdentity(req);
-
-  console.log('📝 Datos recibidos:', {
-    username, year, month, asistencia, desplazamientos, gastosTransporte, gastosDietas, semanas
-  });
 
   try {
     if (!username) {
@@ -3387,29 +4270,6 @@ const datosAnteriores = existingForm
       let completedValue = completionRequested
       ? completado
       : (existingForm?.completado === true);
-
-      const gastosSinJustificante = [
-      ...(gastosTransporte || []),
-      ...(gastosDietas || [])
-    ]
-      .filter(gasto =>
-        gasto && (
-          gasto.date ||
-          gasto.concept ||
-          gasto.amount ||
-          gasto.fileUrl ||
-          gasto.url
-        )
-      )
-      .some(gasto => {
-        const justificante = gasto.fileUrl || gasto.url;
-        return !justificante || !String(justificante).trim();
-      });
-
-    if (completedValue && gastosSinJustificante) {
-      completedValue = false;
-    }
-
     let completedAtValue = existingForm?.completado_at || null;
     let completedByValue = existingForm?.completado_by || null;
 
@@ -3426,7 +4286,7 @@ const datosAnteriores = existingForm
         .maybeSingle();
 
       if (userProfileError) {
-        console.error('⚠️ No se pudo obtener perfil para fallback de residencia:', userProfileError);
+        logSafeError('⚠️ No se pudo obtener perfil para fallback de residencia:', userProfileError);
       }
 
       if (!finalResidenceAddress) {
@@ -3477,14 +4337,6 @@ const datosAnteriores = existingForm
       modificadoPor: requester.username
     });
 
-    // Identificar los justificantes anteriores.
-    const archivosAnteriores = [
-      ...(gastosTransporteAnteriores || []),
-      ...(gastosDietasAnteriores || [])
-    ]
-      .map((gasto) => getTicketStoragePath(gasto.archivo))
-      .filter(Boolean);
-
     // La RPC guarda todos los datos en una sola transaccion.
     const { data: resultadoRPC, error: errorRPC } = await supabase
       .rpc('guardar_formulario_con_historial', parametrosRPC);
@@ -3492,41 +4344,24 @@ const datosAnteriores = existingForm
     if (errorRPC) throw errorRPC;
 
     const formularioId = resultadoRPC?.id;
-    if (!formularioId) {
-      throw new Error('La RPC no devolvio el identificador del formulario');
-    }
-
-    // Recuperar el formulario completo para mantener el contrato del frontend.
-    const { data, error } = await supabase
-      .from('formularios')
-      .select('*')
-      .eq('id', formularioId)
-      .single();
-
-    if (error) throw error;
-
-    // Solo eliminar archivos despues de confirmar el guardado.
-    const archivosActuales = new Set(
-      [
-        ...parametrosRPC.p_gastos_transporte,
-        ...parametrosRPC.p_gastos_dietas
-      ]
-        .map((gasto) => getTicketStoragePath(gasto.archivo))
-        .filter(Boolean)
-    );
-
-    const archivosAEliminar = [
-      ...new Set(archivosAnteriores)
-    ].filter((ruta) => !archivosActuales.has(ruta));
-
-    if (archivosAEliminar.length > 0) {
-      const { error: errorArchivos } = await supabase.storage
-        .from(TICKET_BUCKET)
-        .remove(archivosAEliminar);
-
-      if (errorArchivos) {
-        console.error('Error eliminando justificantes antiguos:', errorArchivos);
-      }
+    const data = resultadoRPC?.formulario;
+    if (
+      !formularioId ||
+      !data ||
+      typeof data !== 'object' ||
+      Array.isArray(data) ||
+      Number(data.id) !== Number(formularioId) ||
+      data.username !== username ||
+      Number(data.year) !== parsedYear ||
+      Number(data.month) !== parsedMonth
+    ) {
+      logSafeError('Respuesta no válida de guardar_formulario_con_historial', {
+        code: 'RPC_RESPONSE_INVALID'
+      });
+      return res.status(500).json({
+        message: 'Error al guardar formulario',
+        error: 'Error interno del servidor'
+      });
     }
 
     res.json({
@@ -3534,8 +4369,84 @@ const datosAnteriores = existingForm
       formulario: data
     });
   } catch (error) {
-    console.error('❌ Error al guardar formulario:', error);
-    res.status(500).json({ message: 'Error al guardar formulario', error: error.message });
+    if (error?.code === 'P0002') {
+      return respondUserRpcError(
+        res,
+        error,
+        'Error al guardar formulario'
+      );
+    }
+    if (error?.code === '23505') {
+      logSafeError('Error al guardar formulario:', error);
+      return res.status(409).json({
+        message: 'El formulario contiene datos en conflicto',
+        error: 'Conflicto al guardar'
+      });
+    }
+    if (error?.code === 'P0001') {
+      const knownFormErrors = {
+        'Identificador de transporte no válido': {
+          status: 400,
+          message: 'Los datos de transporte no son válidos'
+        },
+        'Identificador de transporte duplicado': {
+          status: 400,
+          message: 'Los datos de transporte no son válidos'
+        },
+        'Identificador de dieta no válido': {
+          status: 400,
+          message: 'Los datos de dietas no son válidos'
+        },
+        'Identificador de dieta duplicado': {
+          status: 400,
+          message: 'Los datos de dietas no son válidos'
+        },
+        'Un justificante ha caducado. Actualiza el formulario antes de guardarlo.': {
+          status: 409,
+          message: 'Un justificante ha caducado; actualiza el formulario'
+        },
+        'Uno de los justificantes no existe en Storage.': {
+          status: 409,
+          message: 'Un justificante ya no está disponible'
+        },
+        'El justificante no pertenece al formulario o categoría correspondiente.': {
+          status: 400,
+          message: 'Los justificantes no son válidos para este formulario'
+        },
+        'No se puede utilizar el mismo justificante en varios gastos.': {
+          status: 400,
+          message: 'No se puede reutilizar un justificante'
+        }
+      };
+      const hasKnownError = Object.prototype.hasOwnProperty.call(
+        knownFormErrors,
+        error?.message
+      );
+      if (hasKnownError) {
+        const publicError = knownFormErrors[error.message];
+        logSafeError('Error de validación al guardar formulario:', error);
+        return res.status(publicError.status).json({
+          message: publicError.message,
+          error: publicError.status === 409
+            ? 'Conflicto al guardar'
+            : 'Solicitud no válida'
+        });
+      }
+    }
+    if (
+      [
+        '22023', '22P02', '22001', '22003', '23502',
+        '40001', '40P01', '42501', '23503', '23514', '55000'
+      ].includes(error?.code)
+    ) {
+      return respondUserRpcError(
+        res,
+        error,
+        'Error al guardar formulario'
+      );
+    }
+    logSafeError('❌ Error al guardar formulario:', error);
+    res.status(500).json({ message: 'Error al guardar formulario', error: 'Error interno del servidor' });
   }
 });
 
@@ -3545,13 +4456,18 @@ app.patch('/api/formularios/:username/:year/:month/completar', requireAuthentica
   const completed = req.body?.completed !== false;
 
   try {
+    // Mantener la autorización por club.
     if (isManagerRole(requester.role) && !isSuperadmin(requester)) {
       const targetClubCode = await fetchUserClubCode(username);
+
       if (!requester.clubCode || !targetClubCode || requester.clubCode !== targetClubCode) {
-        return res.status(403).json({ message: 'No autorizado para actualizar formularios de otro club' });
+        return res.status(403).json({
+          message: 'No autorizado para actualizar formularios de otro club'
+        });
       }
     }
 
+    // Localizar el formulario.
     const { data: existingForm, error: existingFormError } = await supabase
       .from('formularios')
       .select('id')
@@ -3563,71 +4479,65 @@ app.patch('/api/formularios/:username/:year/:month/completar', requireAuthentica
     if (existingFormError) throw existingFormError;
 
     if (!existingForm) {
-      return res.status(404).json({ message: 'No se encontró el formulario para ese periodo' });
+      return res.status(404).json({
+        message: 'No se encontró el formulario para ese periodo'
+      });
     }
-    if (completed) {
-      const { data: transportExpenses, error: transportError } = await supabase
-        .from('gastos_transporte')
-        .select('id, archivo')
-        .eq('formulario_id', existingForm.id);
 
-      if (transportError) throw transportError;
+    // Validar y actualizar dentro de una misma transacción.
+    const { data: resultadoRPC, error: errorRPC } = await supabase
+      .rpc('completar_formulario_seguro', {
+        p_formulario_id: existingForm.id,
+        p_completado: completed,
+        p_modificado_por: requester.username || username
+      });
 
-      const { data: dietExpenses, error: dietError } = await supabase
-        .from('gastos_dietas')
-        .select('id, archivo')
-        .eq('formulario_id', existingForm.id);
+    if (errorRPC) throw errorRPC;
 
-      if (dietError) throw dietError;
+    if (resultadoRPC?.codigo === 'FORMULARIO_NO_ENCONTRADO') {
+      return res.status(404).json({
+        message: 'No se encontró el formulario para ese periodo'
+      });
+    }
 
-      const missingTransport = (transportExpenses || []).filter(
-        gasto => !gasto.archivo || !String(gasto.archivo).trim()
+    if (resultadoRPC?.codigo === 'JUSTIFICANTES_PENDIENTES') {
+      const pendientes = [];
+
+      const missingTransport = Number(
+        resultadoRPC.transporte_pendiente || 0
       );
 
-      const missingDiets = (dietExpenses || []).filter(
-        gasto => !gasto.archivo || !String(gasto.archivo).trim()
+      const missingDiets = Number(
+        resultadoRPC.dietas_pendientes || 0
       );
 
-      if (missingTransport.length > 0 || missingDiets.length > 0) {
-        const pendientes = [];
-
-        if (missingTransport.length > 0) {
-          pendientes.push(
-            `${missingTransport.length} ${missingTransport.length === 1 ? 'gasto' : 'gastos'} de transporte`
-          );
-        }
-
-        if (missingDiets.length > 0) {
-          pendientes.push(
-            `${missingDiets.length} ${missingDiets.length === 1 ? 'gasto' : 'gastos'} de dietas`
-          );
-        }
-
-        return res.status(400).json({
-          message: `No puedes completar el formulario. Faltan justificantes en: ${pendientes.join(' y ')}.`
-        });
+      if (missingTransport > 0) {
+        pendientes.push(
+          `${missingTransport} ${missingTransport === 1 ? 'gasto' : 'gastos'} de transporte`
+        );
       }
+
+      if (missingDiets > 0) {
+        pendientes.push(
+          `${missingDiets} ${missingDiets === 1 ? 'gasto' : 'gastos'} de dietas`
+        );
+      }
+
+      return res.status(400).json({
+        message: `No puedes completar el formulario. Faltan justificantes en: ${pendientes.join(' y ')}.`
+      });
     }
-    const updatePayload = {
-      completado: completed,
-      completado_at: completed ? new Date().toISOString() : null,
-      completado_by: completed ? (requester.username || username) : null,
-      updated_at: new Date().toISOString()
-    };
 
-    const { data, error } = await supabase
-      .from('formularios')
-      .update(updatePayload)
-      .eq('username', username)
-      .eq('year', parseInt(year))
-      .eq('month', parseInt(month))
-      .select('username, year, month, completado, completado_at, completado_by')
-      .single();
+    if (resultadoRPC?.success !== true || !resultadoRPC.formulario) {
+      throw new Error('Respuesta inesperada del RPC de completado');
+    }
 
-    if (error) throw error;
+    const data = resultadoRPC.formulario;
 
     res.json({
-      message: completed ? 'Formulario marcado como completado' : 'Formulario marcado como pendiente',
+      message: completed
+        ? 'Formulario marcado como completado'
+        : 'Formulario marcado como pendiente',
       formulario: {
         username: data.username,
         year: data.year,
@@ -3637,9 +4547,14 @@ app.patch('/api/formularios/:username/:year/:month/completar', requireAuthentica
         completedBy: data.completado_by || null
       }
     });
+
   } catch (error) {
-    console.error('❌ Error al actualizar estado de completado:', error);
-    res.status(500).json({ message: 'Error al actualizar estado del formulario', error: error.message });
+    logSafeError('❌ Error al actualizar estado de completado:', error);
+
+    res.status(500).json({
+      message: 'Error al actualizar estado del formulario',
+      error: 'Error interno del servidor'
+    });
   }
 });
 
@@ -3670,52 +4585,23 @@ app.delete('/api/formularios/:username/:year/:month', requireAuthenticated, requ
         message: 'Formulario no encontrado'
       });
     }
+const { data: eliminado, error: deleteError } = await supabase
+  .rpc('eliminar_formulario_seguro', {
+    p_formulario_id: formulario.id
+  });
 
-    const { data: transportExpenses, error: transportError } = await supabase
-      .from('gastos_transporte')
-      .select('archivo')
-      .eq('formulario_id', formulario.id);
+if (deleteError) throw deleteError;
 
-    if (transportError) throw transportError;
-
-    const { data: dietExpenses, error: dietError } = await supabase
-      .from('gastos_dietas')
-      .select('archivo')
-      .eq('formulario_id', formulario.id);
-
-    if (dietError) throw dietError;
-
-    const filesToDelete = [
-      ...(transportExpenses || []),
-      ...(dietExpenses || [])
-    ]
-      .map((gasto) => getTicketStoragePath(gasto.archivo))
-      .filter(Boolean);
-
-    const { error: deleteError } = await supabase
-      .from('formularios')
-      .delete()
-      .eq('id', formulario.id);
-
-    if (deleteError) throw deleteError;
-
-    if (filesToDelete.length > 0) {
-      const { error: storageError } = await supabase.storage
-        .from(TICKET_BUCKET)
-        .remove([...new Set(filesToDelete)]);
-
-      if (storageError) {
-        console.error(
-          'Error eliminando justificantes del formulario desde Storage:',
-          storageError
-        );
-      }
-    }
+if (eliminado !== true) {
+  return res.status(404).json({
+    message: 'Formulario no encontrado'
+  });
+}
 
     res.json({ message: 'Formulario eliminado exitosamente' });
   } catch (error) {
-    console.error('Error al eliminar formulario:', error);
-    res.status(500).json({ message: 'Error al eliminar formulario', error: error.message });
+    logSafeError('Error al eliminar formulario:', error);
+    res.status(500).json({ message: 'Error al eliminar formulario', error: 'Error interno del servidor' });
   }
 });
 
@@ -3730,12 +4616,20 @@ app.use((err, req, res, next) => {
   if (err instanceof multer.MulterError) {
     if (err.code === 'LIMIT_FILE_SIZE') {
       return res.status(400).json({
-        message: 'El archivo excede el tamaño máximo de 10 MB'
+        message: err.field === 'shield'
+          ? 'El escudo excede el tamaño máximo de 2 MB'
+          : 'El archivo excede el tamaño máximo de 10 MB'
       });
     }
 
     return res.status(400).json({
       message: 'Error al procesar el archivo'
+    });
+  }
+
+  if (err?.message === 'El escudo debe ser una imagen JPG, PNG o WebP') {
+    return res.status(400).json({
+      message: 'El escudo debe ser una imagen JPG, PNG o WebP'
     });
   }
 
@@ -3745,7 +4639,27 @@ app.use((err, req, res, next) => {
     });
   }
 
-  next(err);
+  if (res.headersSent) {
+    return next(err);
+  }
+
+  if (err?.type === 'entity.too.large') {
+    return res.status(413).json({
+      message: 'La petición supera el tamaño máximo permitido'
+    });
+  }
+
+  if (err?.type === 'entity.parse.failed') {
+    return res.status(400).json({
+      message: 'El contenido JSON de la petición no es válido'
+    });
+  }
+
+  logSafeError('Error no controlado del servidor:', err);
+
+  return res.status(500).json({
+    message: 'Error interno del servidor'
+  });
 });
 // ==========================================
 // RECORDATORIOS AUTOMÁTICOS DE LIQUIDACIONES
@@ -4100,6 +5014,26 @@ async function recuperarRecordatoriosDelDia() {
   await marcarRecordatoriosInterrumpidos();
   await procesarRecordatorios(year, month, dia);
 }
+// Limpieza diaria de justificantes a las 03:00.
+cron.schedule('0 3 * * *', async () => {
+  await runTicketCleanup();
+}, {
+  timezone: 'Europe/Madrid',
+  noOverlap: true
+});
+
+console.log('[Caducidad] Programador diario activado');
+// Limpieza programada de escudos.
+if (process.env.ENABLE_SHIELD_CLEANUP === 'true') {
+  cron.schedule('15 * * * *', async () => {
+    await runShieldCleanup();
+  }, {
+    timezone: 'Europe/Madrid',
+    noOverlap: true
+  });
+
+  console.log('[Escudos] Programador de limpieza activado');
+}
 const PORT = process.env.PORT || 8080;
 app.listen(PORT, '0.0.0.0', async () => {
   console.log(`✓ Servidor corriendo en http://localhost:${PORT}`);
@@ -4109,16 +5043,11 @@ app.listen(PORT, '0.0.0.0', async () => {
   try {
     await recuperarRecordatoriosDelDia();
   } catch (error) {
-    console.error(
+    logSafeError(
       '[Recordatorios] Error recuperando recordatorios:',
       error
     );
   }
 }
-
-  try {
-    await cleanupExpiredTicketFiles();
-  } catch (error) {
-    console.error('Error en limpieza de justificantes caducados:', error);
-  }
+  await runTicketCleanup();
 });

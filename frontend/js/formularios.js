@@ -376,7 +376,9 @@ async function abrirJustificanteSeguro(categoria, gastoId) {
                                             💰 ${amount.toFixed(2)}€<br>
                                             ${gasto.fileUrl && gasto.id
     ? `<a href="#" onclick="abrirJustificanteSeguro('transporte', '${gasto.id}'); return false;">Ver archivo</a>`
-    : ''}
+    : gasto.justificanteCaducadoAt
+        ? '<span style="color:#888;">Justificante eliminado por caducidad</span>'
+        : '<span style="color:#888;">Sin justificante</span>'}
                                         </div>`;
                                     }).join('');
                                     html += `<div style='margin-top:8px;padding:5px;background:#e3f2fd;font-weight:bold;'>Total: ${total.toFixed(2)}€</div>`;
@@ -395,7 +397,9 @@ async function abrirJustificanteSeguro(categoria, gastoId) {
                                             💰 ${amount.toFixed(2)}€<br>
                                             ${gasto.fileUrl && gasto.id
     ? `<a href="#" onclick="abrirJustificanteSeguro('dietas', '${gasto.id}'); return false;">Ver archivo</a>`
-    : ''}
+    : gasto.justificanteCaducadoAt
+        ? '<span style="color:#888;">Justificante eliminado por caducidad</span>'
+        : '<span style="color:#888;">Sin justificante</span>'}
                                         </div>`;
                                     }).join('');
                                     html += `<div style='margin-top:8px;padding:5px;background:#fff3e0;font-weight:bold;'>Total: ${total.toFixed(2)}€</div>`;
@@ -783,7 +787,14 @@ if (!confirmed) {
                                 ${fileUrl && expense.id
     ? `<a href="#" onclick="abrirJustificanteSeguro('transporte', '${expense.id}'); return false;" style="color:#0288d1;display:inline-block;margin-left:8px;">Ver archivo</a>
                                        <button type="button" class="remove-file-btn" style="margin-left:8px;">Eliminar</button>`
-                                    : `<input type="file" accept="image/*,application/pdf" style="width:100%;">`}
+                                    : `
+    <span style="color:#888;display:block;margin-bottom:5px;">
+        ${expense.justificanteCaducadoAt
+            ? 'Justificante eliminado por caducidad'
+            : 'Sin justificante'}
+    </span>
+    <input type="file" accept="image/*,application/pdf" style="width:100%;">
+`}
                             </span>
                         `;
                         if (fileUrl) {
@@ -814,7 +825,14 @@ if (!confirmed) {
                                ${fileUrl && expense.id
     ? `<a href="#" onclick="abrirJustificanteSeguro('dietas', '${expense.id}'); return false;" style="color:#f57c00;display:inline-block;margin-left:8px;">Ver archivo</a>
                                        <button type="button" class="remove-file-btn" style="margin-left:8px;">Eliminar</button>`
-                                    : `<input type="file" accept="image/*,application/pdf" style="width:100%;">`}
+                                    : `
+    <span style="color:#888;display:block;margin-bottom:5px;">
+        ${expense.justificanteCaducadoAt
+            ? 'Justificante eliminado por caducidad'
+            : 'Sin justificante'}
+    </span>
+    <input type="file" accept="image/*,application/pdf" style="width:100%;">
+`}
                             </span>
                         `;
                         if (fileUrl) {
@@ -935,10 +953,7 @@ if (!confirmed) {
                     const fileInput = expenseDiv.querySelector('input[type="file"]');
                     let fileUrl = null;
                     // Buscar el archivo anterior si existe
-                    let previousExpense = null;
-                    if (isEditMode && currentEditFormData && currentEditFormData.gastosTransporte && currentEditFormData.gastosTransporte[idx]) {
-                        previousExpense = currentEditFormData.gastosTransporte[idx];
-                    }
+                    const previousExpense = expenseDiv.expenseOriginal || null;
                     if (fileInput && fileInput.files[0]) {
                         try {
                             const uploadResult = await uploadFileToSupabase(
@@ -961,7 +976,13 @@ if (!confirmed) {
                     } else if (previousExpense && (previousExpense.fileUrl || previousExpense.url || previousExpense.file)) {
                         fileUrl = previousExpense.fileUrl || previousExpense.url || (typeof previousExpense.file === 'string' ? previousExpense.file : previousExpense.file?.url);
                     }
-                    return { date, concept, amount, fileUrl };
+                    return {
+    id: previousExpense?.id ?? null,
+    date,
+    concept,
+    amount,
+    fileUrl
+};
                 })
             );
 
@@ -973,10 +994,7 @@ if (!confirmed) {
                     const amount = expenseDiv.children[2].value;
                     const fileInput = expenseDiv.querySelector('input[type="file"]');
                     let fileUrl = null;
-                    let previousExpense = null;
-                    if (isEditMode && currentEditFormData && currentEditFormData.gastosDietas && currentEditFormData.gastosDietas[idx]) {
-                        previousExpense = currentEditFormData.gastosDietas[idx];
-                    }
+                    const previousExpense = expenseDiv.expenseOriginal || null;
                     if (fileInput && fileInput.files[0]) {
                         try {
                             const uploadResult = await uploadFileToSupabase(
@@ -999,7 +1017,13 @@ if (!confirmed) {
                     } else if (previousExpense && (previousExpense.fileUrl || previousExpense.url || previousExpense.file)) {
                         fileUrl = previousExpense.fileUrl || previousExpense.url || (typeof previousExpense.file === 'string' ? previousExpense.file : previousExpense.file?.url);
                     }
-                    return { date, concept, amount, fileUrl };
+                    return {
+    id: previousExpense?.id ?? null,
+    date,
+    concept,
+    amount,
+    fileUrl
+};
                 })
             );
 

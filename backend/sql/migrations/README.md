@@ -1,0 +1,85 @@
+# GestDeVol 2.0: migraciones de seguridad e integridad
+
+Este directorio conserva las versiones seleccionadas para los bloques 1 y 2,
+validadas en el entorno GestDeVol-Pruebas. No es una instruccion para volver a
+ejecutarlas sobre una base que ya las tenga instaladas. Antes de aplicar nada,
+contrastar cada objeto y permiso con el estado real de la base y disponer de un
+respaldo verificado. No usar este conjunto contra produccion sin una revision y
+un procedimiento de despliegue propios.
+
+## Orden y fases
+
+Aplicar una sola vez, respetando dependencias. Detener el backend y cualquier
+otro escritor local, y mantener desactivados los programadores opcionales
+durante los cambios de esquema, la creacion de indices y los preflights.
+
+1. **Compatibilidad de esquema y normalizacion**
+   - `migracion_campos_usuarios.sql` (solo si faltan las columnas y la
+     restriccion de `km`; no es idempotente).
+   - `rpc_normalizar_ruta_storage.sql.sql`.
+   - `migracion_integridad_usuarios_clubes.sql` (FK y restricciones base; esta
+     fase concede temporalmente INSERT a `service_role`).
+   - `migracion_integridad_historial_aplicada_pruebas.sql` es una migracion
+     historica especifica del entorno de pruebas. Su preflight exige exactamente
+     21 correcciones huerfanas. Ya aplicada en GestDeVol-Pruebas: no volver a
+     ejecutarla ni usarla como migracion generica.
+2. **Clubes y escudos**
+   - `migracion_integridad_clubes.sql`.
+   - `migracion_inmutabilidad_codigo_club.sql`.
+   - `migracion_codigos_clubes_retirados.sql`.
+   - `migracion_operaciones_escudos.sql`.
+   - `migracion_rpc_escudos_bloqueo_compartido.sql`.
+   - `migracion_rpc_limpieza_escudos.sql`.
+   - `migracion_rpc_eliminar_club_seguro.sql`.
+3. **Usuarios, formularios y justificantes**
+   - `migracion_integridad_eliminacion_usuarios.sql` (requiere el normalizador
+     y las tablas/relaciones existentes; aborta ante inconsistencias).
+   - `rpc_eliminar_formulario_seguro.sql`.
+   - `rpc_registrar_caducidad_justificante.sql`.
+   - `migracion_rpc_eliminacion_usuarios.sql`.
+   - `migracion_rpc_crear_usuario_seguro.sql`.
+   - `migracion_corregir_guardado_concurrente.sql`.
+4. **Despliegue por fases**
+   - Reiniciar el backend actualizado y completar la prueba inicial de
+     integracion mientras el INSERT directo de `service_role` sigue permitido.
+   - Solo tras superar esa prueba, aplicar
+     `migracion_revocar_insert_directo_usuarios.sql`.
+   - Ejecutar las pruebas SQL de `tests/` y las pruebas HTTP/concurrencia
+     definitivas en el entorno de pruebas.
+
+Las RPC de creacion de usuarios y las operaciones de clubes coordinan los
+bloqueos advisory en orden `(20261127, 2)` y despues `(20261125, 1)`. No
+reordenar esos bloqueos ni ejecutar migraciones mientras haya escritores
+concurrentes. La revocacion de INSERT es la ultima migracion: no hay fallback
+de backend a INSERT directo.
+
+## Variantes sustituidas o no ejecutables
+
+- Las versiones independientes `migracion_rpc_confirmar_escudo_seguro.sql` y
+  `migracion_rpc_desvincular_escudo_seguro.sql` no usan la coordinacion
+  compartida; quedan sustituidas por
+  `migracion_rpc_escudos_bloqueo_compartido.sql`.
+- `rpc_guardar_formulario_caducidad.sql` y
+  `rpc_completar_formulario_seguro.sql.sql` son definiciones anteriores.
+  Las definiciones transaccionales vigentes estan en
+  `migracion_rpc_eliminacion_usuarios.sql`, con la correccion posterior de
+  `migracion_corregir_guardado_concurrente.sql`.
+- `migracion_integridad_historial.sql` es otra variante local. No combinarla
+  con `migracion_integridad_historial_aplicada_pruebas.sql`.
+  `migracion_integridad_historial_prueba.sql` es una prueba con ROLLBACK, no una
+  migracion de despliegue.
+- No ejecutar respaldos SQL, propuestas, diagnosticos ni scripts de prueba
+  HTTP/concurrencia guardados en Descargas como si fueran migraciones.
+
+## Pruebas SQL
+
+`tests/pruebas_eliminacion_usuarios_rollback.sql` y
+`tests/pruebas_crear_usuario_seguro_rollback.sql` son pruebas transaccionales.
+Ejecutarlas en una unica sesion con los privilegios de prueba indicados dentro
+de cada archivo y confirmar el resultado explicito de exito. Ambas deben
+terminar en ROLLBACK. No retirar ni debilitar sus aserciones para hacerlas pasar.
+
+Los runners HTTP y de concurrencia usados para la validacion se conservaron
+fuera del repositorio porque dependen de la configuracion, credenciales y
+fixtures del entorno local. Los resultados funcionales previos no sustituyen
+la verificacion del estado de una base destino antes de desplegar.

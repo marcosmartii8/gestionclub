@@ -20,22 +20,50 @@ document.addEventListener('DOMContentLoaded', async function() {
         return { ...extraHeaders };
     }
 
-    // Intentar obtener usuario desde API
-    try {
-        const res = await fetch(`/api/users/${encodeURIComponent(originalUsername)}`, {
+    // Obtener los datos del perfil exclusivamente desde el servidor.
+const saveButton = document.getElementById('save-btn');
+saveButton.disabled = true;
+
+try {
+    const res = await fetch(
+        `/api/users/${encodeURIComponent(originalUsername)}`,
+        {
             headers: getAuthHeaders()
-        });
-        if (res.ok) {
-            userData = await res.json();
-            // sincronizar copia local con servidor
-            try { localStorage.setItem(userData.username || originalUsername, JSON.stringify(userData)); } catch(e) {}
-        } else {
-            throw new Error('API user not found');
         }
-    } catch (err) {
-        // Fallback localStorage
-        userData = JSON.parse(localStorage.getItem(originalUsername)) || {};
+    );
+
+    if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+
+        throw new Error(
+            error.error ||
+            error.message ||
+            'No se ha podido cargar el perfil'
+        );
     }
+
+    userData = await res.json();
+
+    if (!userData || userData.username !== originalUsername) {
+        throw new Error('Los datos del usuario no son válidos');
+    }
+
+    saveButton.disabled = false;
+
+} catch (err) {
+    alert('Error al cargar el perfil: ' + err.message);
+
+    document.querySelectorAll('#username, #full-name, #email, #dni, #address, #phone, #km, #club-code, #role')
+        .forEach(input => {
+            input.disabled = true;
+        });
+
+    document.querySelector('.button-back').onclick = function() {
+        window.history.back();
+    };
+
+    return;
+}
 
     document.getElementById('profile-title').textContent = 'Mi perfil';
     document.getElementById('username').value = userData.username || originalUsername || '';
@@ -44,87 +72,83 @@ document.addEventListener('DOMContentLoaded', async function() {
     document.getElementById('dni').value = userData.dni || '';
     document.getElementById('address').value = userData.address || '';
     document.getElementById('phone').value = userData.phone || '';
-    document.getElementById('km').value = userData.km || '';
+    document.getElementById('km').value = userData.km ?? '';
     document.getElementById('club-code').value = userData.clubCode || userData.clubcode || '';
     document.getElementById('role').value = userData.role || '';
 
-    if (referrer !== 'ver_usuarios') {
-        document.getElementById('username').readOnly = true;
-    }
+    saveButton.onclick = async function() {
+    const payload = {
+        fullName: document.getElementById('full-name').value,
+        email: document.getElementById('email').value,
+        dni: document.getElementById('dni').value,
+        address: document.getElementById('address').value,
+        phone: document.getElementById('phone').value,
+        km: document.getElementById('km').value
+    };
 
-    document.getElementById('save-btn').onclick = async function() {
-        const newUsername = document.getElementById('username').value.trim();
-        if (!newUsername) {
-            alert('El nombre de usuario no puede estar vacío.');
+    saveButton.disabled = true;
+
+    try {
+        const res = await fetch(
+            `/api/users/${encodeURIComponent(originalUsername)}`,
+            {
+                method: 'PUT',
+                headers: getAuthHeaders({
+                    'Content-Type': 'application/json'
+                }),
+                body: JSON.stringify(payload)
+            }
+        );
+
+        const data = await res.json().catch(() => null);
+
+        if (!res.ok) {
+            throw new Error(
+                data?.error ||
+                data?.message ||
+                'Error guardando en servidor'
+            );
+        }
+
+        if (!data?.user || data.user.username !== originalUsername) {
+            alert('El servidor ha aceptado la petición, pero no se ha podido verificar el perfil actualizado. Recarga la página.');
             return;
         }
-        if (newUsername !== originalUsername) {
-            // Si cambia username, comprobar duplicados vía API o localStorage
-            try {
-                const check = await fetch(`/api/users/${encodeURIComponent(newUsername)}`, {
-                    headers: getAuthHeaders()
-                });
-                if (check.ok) {
-                    alert('El nuevo nombre de usuario ya existe en servidor.');
-                    return;
-                }
-            } catch (e) {
-                if (localStorage.getItem(newUsername)) {
-                    alert('El nuevo nombre de usuario ya existe (fallback).');
-                    return;
-                }
-            }
-        }
 
-        const payload = {
-            username: newUsername,
-            fullName: document.getElementById('full-name').value,
-            email: document.getElementById('email').value,
-            dni: document.getElementById('dni').value,
-            address: document.getElementById('address').value,
-            phone: document.getElementById('phone').value,
-            km: document.getElementById('km').value,
-            clubCode: document.getElementById('club-code').value,
-            role: document.getElementById('role').value
+        userData = data.user;
+
+        // Mantener únicamente los datos necesarios
+        // para las interfaces que todavía usan localStorage.
+        const localUser = {
+            username: userData.username,
+            fullName: userData.fullName ?? '',
+            email: userData.email ?? '',
+            dni: userData.dni ?? '',
+            address: userData.address ?? '',
+            km: userData.km ?? '',
+            clubCode: userData.clubCode,
+            role: userData.role
         };
 
-        // Intentar guardar via API
         try {
-            const res = await fetch(`/api/users/${encodeURIComponent(originalUsername)}`, {
-                method: 'PUT',
-                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-                body: JSON.stringify(payload)
-            });
-            if (res.ok) {
-                // actualizar localStorage por compatibilidad
-                localStorage.setItem(newUsername, JSON.stringify(payload));
-                if (newUsername !== originalUsername) localStorage.removeItem(originalUsername);
-                // actualizar lista usuarios registrados
-                let usuarios = JSON.parse(localStorage.getItem('usuarios_registrados') || '[]');
-                const idx = usuarios.findIndex(u => u.username === originalUsername);
-                if (idx !== -1) usuarios[idx] = payload;
-                else usuarios.push(payload);
-                localStorage.setItem('usuarios_registrados', JSON.stringify(usuarios));
-
-                alert('Datos guardados correctamente.');
-                // No redirigir, permanecer en la misma interfaz
-                return;
-            } else {
-                const data = await res.json();
-                throw new Error(data.error || 'Error guardando en servidor');
-            }
-        } catch (err) {
-            // Fallback: guardar en localStorage
-            if (newUsername !== originalUsername) localStorage.removeItem(originalUsername);
-            localStorage.setItem(newUsername, JSON.stringify(payload));
-            let usuarios = JSON.parse(localStorage.getItem('usuarios_registrados') || '[]');
-            const idx = usuarios.findIndex(u => u.username === originalUsername);
-            if (idx !== -1) usuarios[idx] = payload;
-            else usuarios.push(payload);
-            localStorage.setItem('usuarios_registrados', JSON.stringify(usuarios));
-            alert('Datos guardados correctamente (fallback).');
+            localStorage.setItem(
+                originalUsername,
+                JSON.stringify(localUser)
+            );
+        } catch (storageError) {
+            alert('Datos guardados en el servidor, pero no se ha podido actualizar la copia local.');
+            return;
         }
-    };
+
+        alert('Datos guardados correctamente.');
+
+    } catch (err) {
+        alert('No se ha podido confirmar el guardado: ' + err.message);
+
+    } finally {
+        saveButton.disabled = false;
+    }
+};
 
     // Botón atrás
     document.querySelector('.button-back').onclick = function() {

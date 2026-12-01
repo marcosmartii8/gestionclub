@@ -119,6 +119,10 @@
         }
         .section-header h2 { font-size: 1.2rem; color: #1a237e; }
 
+        #tab-clubes > .section-header h2 {
+            color: #ffffff;
+        }
+
         /* ===== FORMS ===== */
         .card {
             background: #fff; border-radius: 12px;
@@ -474,7 +478,7 @@
             <div id="alert-clubes"></div>
             <div class="section-header">
                 <h2>Todos los clubes</h2>
-                <button class="btn-primary" style="width:auto;padding:10px 20px;" onclick="cargarDatos()">🔄 Recargar</button>
+                <button class="btn-primary" style="width:auto;padding:10px 20px;" onclick="recargarPanelAdmin()">🔄 Recargar</button>
             </div>
 
             <div id="clubes-list"></div>
@@ -495,24 +499,64 @@ let allUsers   = [];
 // LOGIN
 // ============================================================
 async function doLogin() {
+    if (adminToken || operacionAdminEnCurso) {
+        return;
+    }
+
     const u = document.getElementById('sa-user').value.trim();
     const p = document.getElementById('sa-pass').value;
+
     const errorEl = document.getElementById('login-error');
+    const loginScreen = document.getElementById('login-screen');
 
     errorEl.textContent = '';
 
+    if (!u || !p) {
+        errorEl.textContent =
+            'Introduce el usuario y la contraseña.';
+
+        return;
+    }
+
+    if (!iniciarOperacionAdmin()) {
+        return;
+    }
+
+    const controles = [
+        ...loginScreen.querySelectorAll('input, button')
+    ];
+
+    const estadosAnteriores = controles.map(
+        el => el.disabled
+    );
+
     try {
+        controles.forEach(el => {
+            el.disabled = true;
+        });
+
         const response = await fetch('/api/login', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+                'Content-Type': 'application/json'
+            },
             body: JSON.stringify({
                 username: u,
                 password: p
             })
         });
 
+        if (response.status === 429) {
+            errorEl.textContent =
+                'Demasiados intentos. Espera antes de volver a intentarlo.';
+
+            return;
+        }
+
         if (!response.ok) {
-            errorEl.textContent = 'Usuario o contraseña incorrectos.';
+            errorEl.textContent =
+                'No se ha podido iniciar sesión.';
+
             return;
         }
 
@@ -521,23 +565,51 @@ async function doLogin() {
         if (
             data.user?.username !== 'superadmin' ||
             data.user?.clubCode !== 'SUPERADMIN' ||
-            data.user?.role !== 'lider'
+            data.user?.role !== 'lider' ||
+            typeof data.token !== 'string' ||
+            !data.token.trim()
         ) {
-            errorEl.textContent = 'Esta cuenta no tiene acceso al panel de superadministración.';
+            errorEl.textContent =
+                'Esta cuenta no tiene acceso al panel de superadministración.';
+
             return;
         }
 
         adminToken = data.token;
 
-        document.getElementById('sa-pass').value = '';
-        document.getElementById('login-screen').style.display = 'none';
-        document.getElementById('main-panel').style.display = 'block';
+        const datosActualizados = await cargarDatos();
 
-        await cargarDatos();
+        if (!datosActualizados) {
+            adminToken = null;
+
+            errorEl.textContent =
+                'No se han podido cargar los datos del panel.';
+
+            return;
+        }
+
         initColorPreview();
-    } catch (error) {
-        console.error('Error al iniciar sesión como superadmin:', error);
-        errorEl.textContent = 'No se ha podido iniciar sesión.';
+
+        loginScreen.style.display = 'none';
+
+        document.getElementById(
+            'main-panel'
+        ).style.display = 'block';
+
+    } catch {
+        adminToken = null;
+
+        errorEl.textContent =
+            'No se ha podido iniciar sesión.';
+
+    } finally {
+        document.getElementById('sa-pass').value = '';
+
+        controles.forEach((el, i) => {
+            el.disabled = estadosAnteriores[i];
+        });
+
+        finalizarOperacionAdmin();
     }
 }
 
@@ -548,27 +620,148 @@ document.addEventListener('keydown', e => {
 });
 
 function doLogout() {
+    if (operacionAdminEnCurso) {
+        alert('Espera a que termine la operación en curso.');
+        return;
+    }
+
+    if (
+        credencialesNuevoClub ||
+        credencialesPorClub.size > 0
+    ) {
+        const continuar = confirm(
+            'Hay credenciales generadas durante esta sesión. ' +
+            'Asegúrate de haberlas guardado antes de cerrar sesión. ' +
+            '¿Quieres continuar?'
+        );
+
+        if (!continuar) {
+            return;
+        }
+    }
+
     adminToken = null;
-    document.getElementById('login-screen').style.display = 'flex';
+
+    allClubs = [];
+    allUsers = [];
+
+    usuariosPendientesNuevoClub = [];
+    usuariosPendientesPorClub.clear();
+
+    credencialesNuevoClub = '';
+    credencialesPorClub.clear();
+
+    limpiarFormCrear();
+
+    document.getElementById('clubes-list').replaceChildren();
+    document.getElementById('alert-clubes').replaceChildren();
+
+    cerrarModalEdicion();
+
+    showTab('tab-dashboard');
+
     document.getElementById('main-panel').style.display = 'none';
+    document.getElementById('login-screen').style.display = 'flex';
+
+    document.getElementById('sa-user').value = '';
     document.getElementById('sa-pass').value = '';
     document.getElementById('login-error').textContent = '';
+
+    // Descartar también el resto del estado de la página.
+    window.location.reload();
+}
+let operacionAdminEnCurso = false;
+
+function iniciarOperacionAdmin() {
+    if (operacionAdminEnCurso) {
+        return false;
+    }
+
+    operacionAdminEnCurso = true;
+
+    return true;
 }
 
+function finalizarOperacionAdmin() {
+    operacionAdminEnCurso = false;
+}
 // ============================================================
 // TABS
 // ============================================================
 function showTab(id) {
-    document.querySelectorAll('.tab-section').forEach(s => s.classList.remove('active'));
-    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-    document.getElementById(id).classList.add('active');
-    event.target.classList.add('active');
-    if (id === 'tab-clubes') renderClubesList();
+    if (operacionAdminEnCurso) {
+    return;
 }
+    const section = document.getElementById(id);
 
+    const tabs = [
+        'tab-dashboard',
+        'tab-crear',
+        'tab-clubes'
+    ];
+
+    const index = tabs.indexOf(id);
+
+    if (!section || index === -1) {
+        return;
+    }
+
+    document.querySelectorAll('.tab-section').forEach(s => {
+        s.classList.remove('active');
+    });
+
+    const buttons = document.querySelectorAll('.tab-btn');
+
+    buttons.forEach(b => {
+        b.classList.remove('active');
+    });
+
+    section.classList.add('active');
+
+    if (buttons[index]) {
+        buttons[index].classList.add('active');
+    }
+
+    if (id === 'tab-clubes') {
+        renderClubesList();
+    }
+}
+async function recargarPanelAdmin() {
+    if (!adminToken) {
+        return;
+    }
+
+    if (!iniciarOperacionAdmin()) {
+        return;
+    }
+
+    try {
+        const actualizado = await cargarDatos();
+
+        if (!actualizado) {
+            alert(
+                'No se han podido actualizar los datos. ' +
+                'Se conservan los últimos datos disponibles.'
+            );
+
+            return;
+        }
+
+        renderClubesList();
+
+    } finally {
+        finalizarOperacionAdmin();
+    }
+}
 // ============================================================
 // CARGAR DATOS
 // ============================================================
+function isReservedClubCode(clubCode) {
+    return (
+        typeof clubCode === 'string' &&
+        clubCode.trim().toUpperCase() === 'SUPERADMIN'
+    );
+}
 async function cargarDatos() {
     try {
         const headers = await getSuperadminHeaders();
@@ -577,12 +770,43 @@ async function cargarDatos() {
             fetch('/api/clubs', { headers }),
             fetch('/api/users', { headers })
         ]);
-        if (clubsRes.ok) allClubs = await clubsRes.json();
-        if (usersRes.ok) allUsers = await usersRes.json();
+
+        if (!clubsRes.ok || !usersRes.ok) {
+            throw new Error('CARGA_INCOMPLETA');
+        }
+
+        const [clubes, usuarios] = await Promise.all([
+            clubsRes.json(),
+            usersRes.json()
+        ]);
+
+        if (
+            !Array.isArray(clubes) ||
+            !Array.isArray(usuarios)
+        ) {
+            throw new Error('RESPUESTA_INVALIDA');
+        }
+
+        // Actualizar únicamente cuando ambas respuestas
+        // se hayan recibido correctamente.
+        allClubs = clubes.filter(
+            club => !isReservedClubCode(club.club_code)
+        );
+
+        allUsers = usuarios.filter(
+            user => !isReservedClubCode(user.clubCode)
+        );
 
         renderDashboard();
-    } catch (e) {
-        console.error('Error cargando datos:', e);
+
+        return true;
+
+    } catch {
+        console.error(
+            'No se han podido actualizar los datos del panel.'
+        );
+
+        return false;
     }
 }
 
@@ -601,36 +825,113 @@ async function getSuperadminHeaders() {
 // DASHBOARD
 // ============================================================
 function renderDashboard() {
-    const lideres     = allUsers.filter(u => u.role === 'lider').length;
-    const admins      = allUsers.filter(u => u.role === 'administrador').length;
-    const voluntarios = allUsers.filter(u => u.role === 'voluntario').length;
+    const lideres = allUsers.filter(
+        u => u.role === 'lider'
+    ).length;
 
-    document.getElementById('stat-clubes').textContent    = allClubs.length;
-    document.getElementById('stat-usuarios').textContent  = allUsers.length;
-    document.getElementById('stat-lideres').textContent   = lideres;
-    document.getElementById('stat-voluntarios').textContent = voluntarios;
+    const voluntarios = allUsers.filter(
+        u => u.role === 'voluntario'
+    ).length;
+
+    document.getElementById('stat-clubes').textContent =
+        allClubs.length;
+
+    document.getElementById('stat-usuarios').textContent =
+        allUsers.length;
+
+    document.getElementById('stat-lideres').textContent =
+        lideres;
+
+    document.getElementById('stat-voluntarios').textContent =
+        voluntarios;
 
     const tbody = document.getElementById('dashboard-tbody');
-    tbody.innerHTML = '';
+
+    tbody.replaceChildren();
 
     allClubs.forEach(club => {
-        const usersClub = allUsers.filter(u => u.clubCode === club.club_code);
+        const usersClub = allUsers.filter(
+            u => u.clubCode === club.club_code
+        );
+
         const tr = document.createElement('tr');
-        tr.innerHTML = `
-            <td><strong>${club.club_code}</strong></td>
-            <td>${club.club_name}</td>
-            <td>${club.nom_presidente || '—'}</td>
-            <td>
-                <span class="color-dot" style="background:${club.color_primary || '#004d40'}"></span>
-                <span class="color-dot" style="background:${club.color_secondary || '#1b5e20'}"></span>
-                <span class="color-dot" style="background:${club.accent_color || '#26a69a'}"></span>
-            </td>
-            <td>${usersClub.length}</td>
-            <td>
-                <button class="btn-edit" onclick="editarClub('${club.club_code}')">✏️ Editar</button>
-                <button class="btn-danger" style="margin-left:6px;" onclick="eliminarClub('${club.club_code}', '${club.club_name}')">🗑</button>
-            </td>
-        `;
+
+        // Código del club
+        const tdCode = document.createElement('td');
+        const strong = document.createElement('strong');
+
+        strong.textContent = club.club_code;
+        tdCode.appendChild(strong);
+
+        // Nombre del club
+        const tdName = document.createElement('td');
+        tdName.textContent = club.club_name;
+
+        // Presidente
+        const tdPresident = document.createElement('td');
+        tdPresident.textContent = club.nom_presidente || '—';
+
+        // Colores corporativos
+        const tdColors = document.createElement('td');
+
+        const colors = [
+            [club.color_primary, '#004d40'],
+            [club.color_secondary, '#1b5e20'],
+            [club.accent_color, '#26a69a']
+        ];
+
+        colors.forEach(([value, fallback]) => {
+            const dot = document.createElement('span');
+
+            dot.className = 'color-dot';
+
+            dot.style.backgroundColor =
+                typeof value === 'string' &&
+                /^#[0-9a-fA-F]{6}$/.test(value)
+                    ? value
+                    : fallback;
+
+            tdColors.appendChild(dot);
+            tdColors.appendChild(
+                document.createTextNode(' ')
+            );
+        });
+
+        // Número de usuarios
+        const tdUsers = document.createElement('td');
+        tdUsers.textContent = usersClub.length;
+
+        // Acciones
+        const tdActions = document.createElement('td');
+
+        const editButton = document.createElement('button');
+        editButton.className = 'btn-edit';
+        editButton.textContent = '✏️ Editar';
+
+        editButton.addEventListener('click', () => {
+            editarClub(club.club_code);
+        });
+
+        const deleteButton = document.createElement('button');
+        deleteButton.className = 'btn-danger';
+        deleteButton.style.marginLeft = '6px';
+        deleteButton.textContent = '🗑';
+
+        deleteButton.addEventListener('click', () => {
+            eliminarClub(club.club_code, club.club_name);
+        });
+
+        tdActions.append(editButton, deleteButton);
+
+        tr.append(
+            tdCode,
+            tdName,
+            tdPresident,
+            tdColors,
+            tdUsers,
+            tdActions
+        );
+
         tbody.appendChild(tr);
     });
 }
@@ -646,15 +947,32 @@ function initColorPreview() {
 }
 
 function updateColorPreview() {
-    const p  = document.getElementById('new-color-primary').value;
-    const s  = document.getElementById('new-color-secondary').value;
-    const t  = document.getElementById('new-text-color').value;
-    const a  = document.getElementById('new-accent-color').value;
+    const p = document.getElementById('new-color-primary').value;
+    const s = document.getElementById('new-color-secondary').value;
+    const t = document.getElementById('new-text-color').value;
+    const a = document.getElementById('new-accent-color').value;
+
     const prev = document.getElementById('color-preview');
-    prev.style.background = `linear-gradient(135deg, ${p}, ${s})`;
+
+    prev.style.background =
+        `linear-gradient(135deg, ${p}, ${s})`;
+
     prev.style.color = t;
-    prev.innerHTML = `<strong style="color:${t}">Vista previa del club</strong>
-        <span style="background:${a};color:#fff;padding:4px 14px;border-radius:16px;font-size:0.82rem;margin-left:12px;">Botón de ejemplo</span>`;
+
+    const title = document.createElement('strong');
+
+    title.style.color = t;
+    title.textContent = 'Vista previa del club';
+
+    const badge = document.createElement('span');
+
+    badge.style.cssText =
+        'color:#fff;padding:4px 14px;border-radius:16px;font-size:0.82rem;margin-left:12px;';
+
+    badge.style.backgroundColor = a;
+    badge.textContent = 'Botón de ejemplo';
+
+    prev.replaceChildren(title, badge);
 }
 
 // ============================================================
@@ -667,18 +985,140 @@ function generarPassword() {
     const nums  = '23456789';
     const spec  = '!@#$%&*';
     const all   = mayus + minus + nums + spec;
-    let pass = mayus[Math.floor(Math.random()*mayus.length)]
-             + minus[Math.floor(Math.random()*minus.length)]
-             + nums[Math.floor(Math.random()*nums.length)]
-             + spec[Math.floor(Math.random()*spec.length)];
-    for (let i = 0; i < 6; i++) pass += all[Math.floor(Math.random()*all.length)];
-    return pass.split('').sort(() => Math.random()-0.5).join('');
+
+    function randomIndex(max) {
+        const buffer = new Uint32Array(1);
+        const limit = Math.floor(4294967296 / max) * max;
+
+        do {
+            window.crypto.getRandomValues(buffer);
+        } while (buffer[0] >= limit);
+
+        return buffer[0] % max;
+    }
+
+    function randomChar(chars) {
+        return chars[randomIndex(chars.length)];
+    }
+
+    const pass = [
+        randomChar(mayus),
+        randomChar(minus),
+        randomChar(nums),
+        randomChar(spec)
+    ];
+
+    for (let i = 0; i < 6; i++) {
+        pass.push(randomChar(all));
+    }
+
+    // Mezcla segura mediante Fisher-Yates.
+    for (let i = pass.length - 1; i > 0; i--) {
+        const j = randomIndex(i + 1);
+        [pass[i], pass[j]] = [pass[j], pass[i]];
+    }
+
+    return pass.join('');
+}
+function leerCantidadUsuarios(id, maximo) {
+    const input = document.getElementById(id);
+
+   if (!input || input.validity.badInput) {
+    return null;
 }
 
+    const valor = input.value.trim();
+
+    if (valor === '') {
+        return 0;
+    }
+
+    if (!/^\d+$/.test(valor)) {
+        return null;
+    }
+
+    const cantidad = Number(valor);
+
+    if (
+        !Number.isSafeInteger(cantidad) ||
+        cantidad < 0 ||
+        cantidad > maximo
+    ) {
+        return null;
+    }
+
+    return cantidad;
+}
+function validarUsuariosPendientes(
+    usuarios,
+    clubCode,
+    numLider,
+    numAdmin,
+    numVol
+) {
+    if (
+        !clubCode ||
+        isReservedClubCode(clubCode) ||
+        [numLider, numAdmin, numVol].some(n => n === null)
+    ) {
+        return false;
+    }
+
+    const cantidades = {
+        lider: numLider,
+        administrador: numAdmin,
+        voluntario: numVol
+    };
+
+    const prefijos = {
+        lider: 'lider',
+        administrador: 'admin',
+        voluntario: 'vol'
+    };
+
+    const nombres = new Set();
+
+    for (const usuario of usuarios) {
+        if (!Object.hasOwn(cantidades, usuario.role)) {
+            return false;
+        }
+
+        const prefijo =
+            `${prefijos[usuario.role]}_${clubCode.toLowerCase()}_`;
+
+        if (
+            typeof usuario.username !== 'string' ||
+            !usuario.username.startsWith(prefijo) ||
+            !/^[1-9]\d*$/.test(
+                usuario.username.slice(prefijo.length)
+            ) ||
+            !/^[a-zA-Z0-9_-]{1,100}$/.test(usuario.username) ||
+            typeof usuario.password !== 'string' ||
+            usuario.password.length !== 10 ||
+            nombres.has(usuario.username.toLowerCase())
+        ) {
+            return false;
+        }
+
+        nombres.add(usuario.username.toLowerCase());
+
+        cantidades[usuario.role]--;
+    }
+
+    return Object.values(cantidades).every(n => n === 0);
+}
 function generarUsuarios(clubCode) {
-    const numLider     = parseInt(document.getElementById('num-lider').value)     || 0;
-    const numAdmin     = parseInt(document.getElementById('num-admin').value)     || 0;
-    const numVoluntario= parseInt(document.getElementById('num-voluntario').value)|| 0;
+    const numLider = leerCantidadUsuarios('num-lider', 10);
+const numAdmin = leerCantidadUsuarios('num-admin', 10);
+const numVoluntario = leerCantidadUsuarios('num-voluntario', 50);
+
+if (
+    numLider === null ||
+    numAdmin === null ||
+    numVoluntario === null
+) {
+    return [];
+}
 
     const prefix = clubCode ? clubCode.toLowerCase() : 'club';
     const usuarios = [];
@@ -689,30 +1129,98 @@ function generarUsuarios(clubCode) {
 
     return usuarios;
 }
+function renderPreviewUsuarios(container, usuarios) {
+    const roleLabel = {
+        lider: 'LÍDER',
+        administrador: 'ADMIN',
+        voluntario: 'VOLUNTARIO'
+    };
 
+    const roleClass = {
+        lider: 'role-lider',
+        administrador: 'role-admin',
+        voluntario: 'role-voluntario'
+    };
+
+    container.replaceChildren();
+
+    usuarios.forEach(u => {
+        const row = document.createElement('div');
+
+        row.style.cssText = `
+            display:flex;
+            justify-content:space-between;
+            align-items:center;
+            padding:7px 0;
+            border-bottom:1px solid #e8eaf6;
+            font-size:0.87rem;
+        `;
+
+        const userInfo = document.createElement('span');
+
+        const badge = document.createElement('span');
+        badge.className = 'role-badge ' +
+            (roleClass[u.role] || '');
+        badge.textContent = roleLabel[u.role] || 'Usuario';
+
+        const username = document.createElement('strong');
+        username.textContent = u.username;
+
+        userInfo.append(
+            badge,
+            document.createTextNode('  '),
+            username
+        );
+
+        const password = document.createElement('span');
+
+        password.style.cssText = `
+            font-family:monospace;
+            background:#fff;
+            padding:3px 10px;
+            border-radius:6px;
+            border:1px solid #c5cae9;
+        `;
+
+        password.textContent = u.password;
+
+        row.append(userInfo, password);
+        container.appendChild(row);
+    });
+}
+let usuariosPendientesNuevoClub = [];
 function actualizarPreview() {
-    const clubCode = document.getElementById('new-club-code').value.trim() || 'club';
-    const usuarios = generarUsuarios(clubCode);
-    const preview  = document.getElementById('preview-usuarios');
-    const lista    = document.getElementById('preview-lista');
+    if (operacionAdminEnCurso) {
+        return;
+    }
+    const clubCode = document
+        .getElementById('new-club-code')
+        .value.trim();
 
-    if (usuarios.length === 0) {
-        preview.style.display = 'none';
+    const preview = document.getElementById('preview-usuarios');
+    const lista = document.getElementById('preview-lista');
+
+    usuariosPendientesNuevoClub = [];
+    lista.replaceChildren();
+    preview.style.display = 'none';
+
+    if (!clubCode) {
         return;
     }
 
-    const roleLabel = { lider: 'LÍDER', administrador: 'ADMIN', voluntario: 'VOLUNTARIO' };
-    const roleClass = { lider: 'role-lider', administrador: 'role-admin', voluntario: 'role-voluntario' };
+    usuariosPendientesNuevoClub = generarUsuarios(clubCode);
 
-    lista.innerHTML = usuarios.map(u => `
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid #e8eaf6;font-size:0.87rem;">
-            <span><span class="role-badge ${roleClass[u.role]}">${roleLabel[u.role]}</span> &nbsp;<strong>${u.username}</strong></span>
-            <span style="font-family:monospace;background:#fff;padding:3px 10px;border-radius:6px;border:1px solid #c5cae9;">${u.password}</span>
-        </div>`).join('');
+    if (usuariosPendientesNuevoClub.length === 0) {
+        return;
+    }
+
+    renderPreviewUsuarios(
+        lista,
+        usuariosPendientesNuevoClub
+    );
 
     preview.style.display = 'block';
 }
-
 // Actualizar preview al cambiar números o código de club
 window.addEventListener('load', () => {
     ['num-lider','num-admin','num-voluntario','new-club-code'].forEach(id => {
@@ -723,47 +1231,146 @@ window.addEventListener('load', () => {
 // ============================================================
 // CREAR CLUB
 // ============================================================
+function añadirAlertaSegura(container, tipo, mensaje) {
+    const alerta = document.createElement('div');
 
+    alerta.className = tipo === 'success'
+        ? 'alert alert-success'
+        : 'alert alert-error';
+
+    alerta.textContent = mensaje;
+
+    container.appendChild(alerta);
+}
 async function crearClub() {
-    const clubCode    = document.getElementById('new-club-code').value.trim();
-    const clubName    = document.getElementById('new-club-name').value.trim();
-    const president   = document.getElementById('new-president').value.trim();
+    if (operacionAdminEnCurso) {
+        return;
+    }
+
+    const clubCode = document.getElementById('new-club-code').value.trim();
+    const clubName = document.getElementById('new-club-name').value.trim();
+    const president = document.getElementById('new-president').value.trim();
     const dniPresident = document.getElementById('new-dni-president').value.trim();
-    const colorP      = document.getElementById('new-color-primary').value;
-    const colorS      = document.getElementById('new-color-secondary').value;
-    const textColor   = document.getElementById('new-text-color').value;
+
+    const colorP = document.getElementById('new-color-primary').value;
+    const colorS = document.getElementById('new-color-secondary').value;
+    const textColor = document.getElementById('new-text-color').value;
     const accentColor = document.getElementById('new-accent-color').value;
-    const users       = generarUsuarios(clubCode);
 
     const alertDiv = document.getElementById('alert-crear');
-    alertDiv.innerHTML = '';
+    const btn = document.getElementById('btn-crear');
+
+    alertDiv.replaceChildren();
 
     if (!clubCode || !clubName || !president || !dniPresident) {
-        alertDiv.innerHTML = '<div class="alert alert-error">⚠️ Código, nombre del club, nombre del presidente y DNI son obligatorios.</div>';
+        añadirAlertaSegura(
+            alertDiv,
+            'error',
+            '⚠️ Todos los datos obligatorios del club deben estar completos.'
+        );
+
         return;
     }
+
+    if (
+        leerCantidadUsuarios('num-lider', 10) === null ||
+        leerCantidadUsuarios('num-admin', 10) === null ||
+        leerCantidadUsuarios('num-voluntario', 50) === null
+    ) {
+        añadirAlertaSegura(
+            alertDiv,
+            'error',
+            '⚠️ Cantidades inválidas: máximo 10 líderes, 10 administradores y 50 voluntarios.'
+        );
+
+        return;
+    }
+
+    const users = usuariosPendientesNuevoClub.map(u => ({
+        ...u
+    }));
+    if (!validarUsuariosPendientes(
+    users,
+    clubCode,
+    leerCantidadUsuarios('num-lider', 10),
+    leerCantidadUsuarios('num-admin', 10),
+    leerCantidadUsuarios('num-voluntario', 50)
+)) {
+    añadirAlertaSegura(
+        alertDiv,
+        'error',
+        'El código del club o la vista previa de usuarios no son válidos. Revisa los datos introducidos.'
+    );
+
+    return;
+}
+
     if (users.length === 0) {
-        alertDiv.innerHTML = '<div class="alert alert-error">⚠️ Añade al menos un usuario antes de crear el club.</div>';
+        añadirAlertaSegura(
+            alertDiv,
+            'error',
+            '⚠️ Añade al menos un usuario antes de crear el club.'
+        );
+
         return;
     }
 
-    const btn = document.getElementById('btn-crear');
-    btn.disabled = true;
-    btn.innerHTML = '<span class="spinner"></span>Creando club...';
+    if (credencialesNuevoClub) {
+        añadirAlertaSegura(
+            alertDiv,
+            'error',
+            'Copia las credenciales anteriores y limpia el formulario antes de crear otro club.'
+        );
 
-    const headers = await getSuperadminHeaders();
+        return;
+    }
+
+    if (!iniciarOperacionAdmin()) {
+        return;
+    }
+
+    const createdUsers = [];
+    const failedUsers = [];
+
+    let clubCreado = false;
+
+    const inputs = [
+        'new-club-code',
+        'new-club-name',
+        'new-president',
+        'new-dni-president',
+        'new-color-primary',
+        'new-color-secondary',
+        'new-text-color',
+        'new-accent-color',
+        'num-lider',
+        'num-admin',
+        'num-voluntario'
+    ].map(id => document.getElementById(id)).filter(Boolean);
+
+    const estadosAnteriores = inputs.map(el => el.disabled);
 
     try {
-        // 1. Crear el club
+        btn.disabled = true;
+
+        btn.innerHTML =
+            '<span class="spinner"></span>Creando club...';
+
+        inputs.forEach(el => {
+            el.disabled = true;
+        });
+
+        const headers = await getSuperadminHeaders();
+
         const clubBody = {
-            club_code:       clubCode,
-            club_name:       clubName,
-            nom_presidente:  president,
-            dni_presidente:  dniPresident,
-            color_primary:   colorP,
+            club_code: clubCode,
+            club_name: clubName,
+            nom_presidente: president,
+            dni_presidente: dniPresident,
+            color_primary: colorP,
             color_secondary: colorS,
-            text_color:      textColor,
-            accent_color:    accentColor
+            text_color: textColor,
+            accent_color: accentColor
         };
 
         const clubRes = await fetch('/api/clubs', {
@@ -773,123 +1380,278 @@ async function crearClub() {
         });
 
         if (!clubRes.ok) {
-            const err = await clubRes.json();
-            throw new Error(err.message || 'Error al crear el club');
+            añadirAlertaSegura(
+                alertDiv,
+                'error',
+                `❌ No se ha confirmado la creación del club (HTTP ${clubRes.status}).`
+            );
+
+            return;
         }
 
-        // 2. Crear usuarios uno a uno
-        const createdUsers = [];
-        const failedUsers  = [];
+        clubCreado = true;
 
         for (const user of users) {
-            const userRes = await fetch('/api/users', {
-                method: 'POST',
-                headers,
-                body: JSON.stringify({
-                    username: user.username,
-                    password: user.password,
-                    clubCode: clubCode,
-                    role:     user.role
-                })
-            });
+            try {
+                const userRes = await fetch('/api/users', {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify({
+                        username: user.username,
+                        password: user.password,
+                        clubCode,
+                        role: user.role
+                    })
+                });
 
-            if (userRes.ok) {
-                createdUsers.push(user);
-            } else {
-                const err = await userRes.json();
-                failedUsers.push({ ...user, error: err.error || 'Error desconocido' });
+                if (userRes.ok) {
+                    createdUsers.push(user);
+                } else {
+                    failedUsers.push({
+                        username: user.username,
+                        error: `HTTP ${userRes.status}`
+                    });
+                }
+
+            } catch {
+                failedUsers.push({
+                    username: user.username,
+                    error: 'Resultado no confirmado'
+                });
             }
         }
 
-        // 3. Mostrar resultado
-        let html = '';
-        if (failedUsers.length > 0) {
-            html += `<div class="alert alert-error">⚠️ Algunos usuarios no se pudieron crear: ${failedUsers.map(u => `${u.username} (${u.error})`).join(', ')}</div>`;
-        }
-        if (createdUsers.length > 0) {
-            html += `<div class="alert alert-success">✅ Club <strong>${clubName}</strong> creado con ${createdUsers.length} usuario(s).</div>`;
-        }
-        alertDiv.innerHTML = html;
+    } catch {
+        añadirAlertaSegura(
+            alertDiv,
+            'error',
+            '❌ No se ha podido confirmar la finalización de la operación. Comprueba los datos antes de repetirla.'
+        );
 
-        // 4. Mostrar credenciales
-        mostrarCredenciales(clubCode, clubName, president, dniPresident, createdUsers);
-
-        // 5. Recargar datos
-        await cargarDatos();
-
-    } catch(e) {
-        alertDiv.innerHTML = `<div class="alert alert-error">❌ ${e.message}</div>`;
     } finally {
-        btn.disabled = false;
-        btn.innerHTML = '✅ Crear club y generar credenciales';
+        try {
+            if (clubCreado) {
+                usuariosPendientesNuevoClub = [];
+
+                document.getElementById(
+                    'preview-lista'
+                ).replaceChildren();
+
+                document.getElementById(
+                    'preview-usuarios'
+                ).style.display = 'none';
+
+                añadirAlertaSegura(
+                    alertDiv,
+                    'success',
+                    `✅ Club ${clubName} creado. Usuarios confirmados: ${createdUsers.length} de ${users.length}.`
+                );
+
+                if (createdUsers.length > 0) {
+                    mostrarCredenciales(
+                        clubCode,
+                        clubName,
+                        president,
+                        dniPresident,
+                        createdUsers
+                    );
+                }
+
+                if (failedUsers.length > 0) {
+                    añadirAlertaSegura(
+                        alertDiv,
+                        'error',
+                        '⚠️ Usuarios cuya creación no se ha confirmado: ' +
+                        failedUsers.map(u =>
+                            `${u.username} (${u.error})`
+                        ).join(', ') +
+                        '. Comprueba la lista antes de volver a crearlos.'
+                    );
+                }
+            }
+
+            const datosActualizados = await cargarDatos();
+
+            if (!datosActualizados) {
+                añadirAlertaSegura(
+                    alertDiv,
+                    'error',
+                    '⚠️ No se ha podido actualizar la lista de clubes y usuarios.'
+                );
+            }
+
+        } finally {
+            inputs.forEach((el, i) => {
+                el.disabled = estadosAnteriores[i];
+            });
+
+            btn.disabled = false;
+
+            btn.textContent =
+                '✅ Crear club y generar credenciales';
+
+            finalizarOperacionAdmin();
+        }
     }
 }
 
-function mostrarCredenciales(clubCode, clubName, president, dniPresident, users) {
-    const output = document.getElementById('credentials-output');
-    const list   = document.getElementById('credentials-list');
+let credencialesNuevoClub = '';
 
-    const roleLabel = { lider: 'Líder', administrador: 'Administrador', voluntario: 'Voluntario' };
-    const roleClass = { lider: 'role-lider', administrador: 'role-admin', voluntario: 'role-voluntario' };
+function crearFilaCredencial(titulo, subtitulo, valor, claseRol = '') {
+    const row = document.createElement('div');
+    row.className = 'credential-item';
 
-    list.innerHTML = `
-        <div class="credential-item">
-            <div class="user-info">
-                <strong>📋 Club</strong>
-                <span class="cred-role">Código oficial</span>
-            </div>
-            <span class="cred-pass">${clubCode}</span>
-        </div>
-        <div class="credential-item">
-            <div class="user-info">
-                <strong>🏛 Nombre</strong>
-                <span class="cred-role">Nombre del club</span>
-            </div>
-            <span class="cred-pass">${clubName}</span>
-        </div>
-        <div class="credential-item">
-            <div class="user-info">
-                <strong>👤 Presidente</strong>
-                <span class="cred-role">Para hoja de gastos</span>
-            </div>
-            <span class="cred-pass">${president}</span>
-        </div>
-        <div class="credential-item">
-            <div class="user-info">
-                <strong>🪪 DNI Presidente</strong>
-                <span class="cred-role">Para hoja de gastos</span>
-            </div>
-            <span class="cred-pass">${dniPresident}</span>
-        </div>
-        <hr style="border:none;border-top:1px solid #c8e6c9;margin:8px 0;">
-        ${users.map(u => `
-        <div class="credential-item">
-            <div class="user-info">
-                <strong>${u.username}</strong>
-                <span class="cred-role"><span class="role-badge ${roleClass[u.role] || ''}">${roleLabel[u.role] || u.role}</span></span>
-            </div>
-            <span class="cred-pass">${u.password}</span>
-        </div>`).join('')}
-    `;
+    const info = document.createElement('div');
+    info.className = 'user-info';
 
-    output.style.display = 'block';
-    output.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const strong = document.createElement('strong');
+    strong.textContent = titulo;
 
-    // Guardar para copiar
-    output.dataset.copyData = `CREDENCIALES CLUB: ${clubName}\nCódigo: ${clubCode}\nPresidente: ${president}\nDNI Presidente: ${dniPresident}\n\nUSUARIOS:\n` +
-        users.map(u => `  [${(roleLabel[u.role] || u.role).toUpperCase()}] Usuario: ${u.username}  Contraseña: ${u.password}`).join('\n');
+    const role = document.createElement('span');
+    role.className = 'cred-role';
+
+    if (claseRol) {
+        const badge = document.createElement('span');
+        badge.className = 'role-badge ' + claseRol;
+        badge.textContent = subtitulo;
+        role.appendChild(badge);
+    } else {
+        role.textContent = subtitulo;
+    }
+
+    const value = document.createElement('span');
+    value.className = 'cred-pass';
+    value.textContent = valor ?? '';
+
+    info.append(strong, role);
+    row.append(info, value);
+
+    return row;
 }
 
-function copiarCredenciales() {
-    const text = document.getElementById('credentials-output').dataset.copyData || '';
-    navigator.clipboard.writeText(text).then(() => {
-        const btn = document.querySelector('.btn-copy-all');
-        btn.textContent = '✅ ¡Copiado!';
-        setTimeout(() => { btn.textContent = '📋 Copiar todas las credenciales'; }, 2000);
+function renderCredencialesUsuarios(container, users) {
+    const roleLabel = {
+        lider: 'Líder',
+        administrador: 'Administrador',
+        voluntario: 'Voluntario'
+    };
+
+    const roleClass = {
+        lider: 'role-lider',
+        administrador: 'role-admin',
+        voluntario: 'role-voluntario'
+    };
+
+    users.forEach(u => {
+        container.appendChild(
+            crearFilaCredencial(
+                u.username,
+                roleLabel[u.role] || 'Usuario',
+                u.password,
+                roleClass[u.role] || ''
+            )
+        );
     });
 }
 
+function mostrarCredenciales(
+    clubCode, clubName, president, dniPresident, users
+) {
+    const output = document.getElementById('credentials-output');
+    const list = document.getElementById('credentials-list');
+
+    list.replaceChildren();
+    credencialesNuevoClub = '';
+
+    list.append(
+        crearFilaCredencial('📋 Club', 'Código oficial', clubCode),
+        crearFilaCredencial('🏛 Nombre', 'Nombre del club', clubName),
+        crearFilaCredencial('👤 Presidente', 'Para hoja de gastos', president),
+        crearFilaCredencial('🪪 DNI Presidente', 'Para hoja de gastos', dniPresident)
+    );
+
+    const hr = document.createElement('hr');
+    hr.style.cssText =
+        'border:none;border-top:1px solid #c8e6c9;margin:8px 0;';
+
+    list.appendChild(hr);
+
+    renderCredencialesUsuarios(list, users);
+
+    credencialesNuevoClub = [
+        `CREDENCIALES CLUB: ${clubName}`,
+        `Código: ${clubCode}`,
+        `Presidente: ${president}`,
+        `DNI Presidente: ${dniPresident}`,
+        '',
+        'USUARIOS:',
+        ...users.map(u =>
+            `[${u.role.toUpperCase()}] Usuario: ${u.username}  Contraseña: ${u.password}`
+        )
+    ].join('\n');
+
+    output.style.display = 'block';
+    output.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start'
+    });
+}
+
+async function copiarTextoCredenciales(text, btn) {
+    if (!text) {
+        alert('No hay credenciales disponibles para copiar.');
+        return;
+    }
+
+    try {
+        await navigator.clipboard.writeText(text);
+
+        if (btn) {
+            const original = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = '✅ ¡Copiado!';
+
+            setTimeout(() => {
+                btn.textContent = original;
+                btn.disabled = false;
+            }, 2000);
+        }
+    } catch {
+        alert('No se han podido copiar las credenciales. Puedes seleccionarlas y copiarlas manualmente.');
+    }
+}
+
+async function copiarCredenciales() {
+    const btn = document
+        .getElementById('credentials-output')
+        .querySelector('.btn-copy-all');
+
+    await copiarTextoCredenciales(
+        credencialesNuevoClub,
+        btn
+    );
+}
+
 function limpiarFormCrear() {
+    if (operacionAdminEnCurso) {
+    return;
+}
+if (credencialesNuevoClub) {
+    const continuar = confirm(
+        'Se eliminarán las credenciales generadas. ' +
+        '¿Has guardado una copia y quieres continuar?'
+    );
+
+    if (!continuar) {
+        return;
+    }
+}
+        usuariosPendientesNuevoClub = [];
+
+    document.getElementById('preview-lista').replaceChildren();
+    document.getElementById('credentials-list').replaceChildren();
+
+    credencialesNuevoClub = '';
     ['new-club-code','new-club-name','new-president','new-dni-president'].forEach(id => {
         document.getElementById(id).value = '';
     });
@@ -911,84 +1673,359 @@ function limpiarFormCrear() {
 // ============================================================
 function renderClubesList() {
     const container = document.getElementById('clubes-list');
+
+    // Conservar temporalmente las credenciales visibles
+    const credencialesVisibles = new Map();
+
+    for (const club of allClubs) {
+        const code = club.club_code;
+
+        const lista = document.getElementById(
+            `add-cred-lista-${code}`
+        );
+
+        if (lista && credencialesPorClub.has(code)) {
+            credencialesVisibles.set(
+                code,
+                Array.from(lista.childNodes)
+            );
+        }
+    }
+
+    // Invalidar las vistas previas anteriores
+    usuariosPendientesPorClub.clear();
+
+    container.replaceChildren();
+
     if (allClubs.length === 0) {
-        container.innerHTML = '<div class="alert alert-error">No hay clubes registrados.</div>';
+        credencialesPorClub.clear();
+        const aviso = document.createElement('div');
+        aviso.className = 'alert alert-error';
+        aviso.textContent = 'No hay clubes registrados.';
+        container.appendChild(aviso);
         return;
     }
 
-    container.innerHTML = allClubs.map(club => {
-        const usersClub = allUsers.filter(u => u.clubCode === club.club_code);
-        const lideres   = usersClub.filter(u => u.role === 'lider');
-        const admins    = usersClub.filter(u => u.role === 'administrador');
-        const vols      = usersClub.filter(u => u.role === 'voluntario');
+    const roleLabel = {
+        lider: 'LÍDER',
+        administrador: 'ADMIN',
+        voluntario: 'VOLUNTARIO'
+    };
 
-        return `
-        <div class="card" style="border-left: 5px solid ${club.color_primary || '#004d40'};">
+    const roleClass = {
+        lider: 'role-lider',
+        administrador: 'role-admin',
+        voluntario: 'role-voluntario'
+    };
+
+    function colorSeguro(valor, defecto) {
+        return typeof valor === 'string' &&
+            /^#[0-9a-fA-F]{6}$/.test(valor)
+            ? valor
+            : defecto;
+    }
+
+    for (const club of allClubs) {
+        const code = club.club_code;
+
+        const usersClub = allUsers.filter(
+            u => u.clubCode === code
+        );
+
+        const card = document.createElement('div');
+        card.className = 'card';
+
+        card.style.borderLeft = '5px solid ' +
+            colorSeguro(club.color_primary, '#004d40');
+
+        // Plantilla fija: no contiene datos dinámicos
+        card.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;">
                 <div>
-                    <h3 style="margin-bottom:6px;">${club.club_name} <span style="font-size:0.8rem;color:#888;font-weight:400;">(${club.club_code})</span></h3>
-                    <p style="font-size:0.88rem;color:#555;">👤 Presidente: <strong>${club.nom_presidente || '—'}</strong> &nbsp;·&nbsp; 🪪 DNI: <strong>${club.dni_presidente || '—'}</strong></p>
+                    <h3 class="club-title" style="margin-bottom:6px;"></h3>
+
+                    <p style="font-size:0.88rem;color:#555;">
+                        👤 Presidente:
+                        <strong class="club-president"></strong>
+                        &nbsp;·&nbsp;
+                        🪪 DNI:
+                        <strong class="club-dni"></strong>
+                    </p>
                 </div>
+
                 <div style="display:flex;gap:8px;">
-                    <button class="btn-edit" onclick="editarClub('${club.club_code}')">✏️ Editar colores/nombre</button>
-                    <button class="btn-danger" onclick="eliminarClub('${club.club_code}','${club.club_name}')">🗑 Eliminar</button>
+                    <button class="btn-edit">
+                        ✏️ Editar colores/nombre
+                    </button>
+
+                    <button class="btn-danger">
+                        🗑 Eliminar
+                    </button>
                 </div>
             </div>
 
-            <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;">
+            <div class="club-colors"
+                style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;">
                 <span>Colores:</span>
-                <span class="color-dot" style="background:${club.color_primary}"></span>
-                <span style="font-size:0.8rem;">${club.color_primary}</span>
-                <span class="color-dot" style="background:${club.color_secondary}"></span>
-                <span style="font-size:0.8rem;">${club.color_secondary}</span>
-                <span class="color-dot" style="background:${club.accent_color}"></span>
-                <span style="font-size:0.8rem;">${club.accent_color}</span>
             </div>
 
             <div style="margin-top:16px;">
-                <strong style="font-size:0.88rem;">Usuarios (${usersClub.length}):</strong>
-                <div style="margin-top:8px;display:flex;flex-direction:column;gap:4px;">
-                    ${lideres.map(u => `<span><span class="role-badge role-lider">LÍDER</span> ${u.username} ${u.fullName ? '· '+u.fullName : ''}</span>`).join('')}
-                    ${admins.map(u => `<span><span class="role-badge role-admin">ADMIN</span> ${u.username} ${u.fullName ? '· '+u.fullName : ''}</span>`).join('')}
-                    ${vols.map(u => `<span><span class="role-badge role-voluntario">VOLUNTARIO</span> ${u.username} ${u.fullName ? '· '+u.fullName : ''}</span>`).join('')}
-                    ${usersClub.length === 0 ? '<span style="color:#888;font-size:0.85rem;">Sin usuarios aún</span>' : ''}
+                <strong class="club-user-count"
+                    style="font-size:0.88rem;"></strong>
+
+                <div class="club-users"
+                    style="margin-top:8px;display:flex;flex-direction:column;gap:4px;">
                 </div>
             </div>
 
-            <!-- Añadir usuarios a este club -->
             <details style="margin-top:16px;">
-                <summary style="cursor:pointer;font-size:0.88rem;color:#1a237e;font-weight:600;">➕ Añadir usuarios a este club</summary>
+                <summary style="cursor:pointer;font-size:0.88rem;color:#1a237e;font-weight:600;">
+                    ➕ Añadir usuarios a este club
+                </summary>
+
                 <div style="margin-top:14px;background:#f8f9ff;border-radius:10px;border:1.5px solid #e8eaf6;padding:16px;">
-                    <p style="font-size:0.83rem;color:#666;margin:0 0 14px 0;">Indica cuántos usuarios de cada rol quieres añadir. Los nombres y contraseñas se generan automáticamente.</p>
-                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:14px;">
-                        <div class="form-group">
-                            <label><span class="role-badge role-lider">LÍDER</span> Nº líderes</label>
-                            <input type="number" id="add-num-lider-${club.club_code}" value="0" min="0" max="10" style="width:70px;" oninput="previewNuevosUsuarios('${club.club_code}')">
-                        </div>
-                        <div class="form-group">
-                            <label><span class="role-badge role-admin">ADMIN</span> Nº admins</label>
-                            <input type="number" id="add-num-admin-${club.club_code}" value="0" min="0" max="10" style="width:70px;" oninput="previewNuevosUsuarios('${club.club_code}')">
-                        </div>
-                        <div class="form-group">
-                            <label><span class="role-badge role-voluntario">VOLUNTARIO</span> Nº voluntarios</label>
-                            <input type="number" id="add-num-vol-${club.club_code}" value="0" min="0" max="50" style="width:70px;" oninput="previewNuevosUsuarios('${club.club_code}')">
-                        </div>
+
+                    <p style="font-size:0.83rem;color:#666;margin:0 0 14px 0;">
+                        Indica cuántos usuarios de cada rol quieres añadir.
+                        Los nombres y contraseñas se generan automáticamente.
+                    </p>
+
+                    <div class="club-role-inputs"
+                        style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:14px;">
                     </div>
-                    <div id="add-preview-${club.club_code}" style="display:none;margin-bottom:14px;">
-                        <p style="font-size:0.83rem;font-weight:600;color:#1a237e;margin:0 0 8px 0;">👁 Usuarios que se crearán:</p>
-                        <div id="add-preview-lista-${club.club_code}"></div>
+
+                    <div class="club-preview"
+                        style="display:none;margin-bottom:14px;">
+
+                        <p style="font-size:0.83rem;font-weight:600;color:#1a237e;margin:0 0 8px 0;">
+                            👁 Usuarios que se crearán:
+                        </p>
+
+                        <div class="club-preview-list"></div>
                     </div>
-                    <button class="btn-success" style="padding:10px 20px;" onclick="añadirUsuariosAClub('${club.club_code}')">✅ Crear usuarios</button>
+
+                    <button class="btn-success"
+                        style="padding:10px 20px;">
+                        ✅ Crear usuarios
+                    </button>
                 </div>
-                <div id="add-user-msg-${club.club_code}" style="margin-top:10px;font-size:0.85rem;"></div>
-                <div id="add-cred-${club.club_code}" style="display:none;" class="credentials-box">
+
+                <div class="club-user-message"
+                    style="margin-top:10px;font-size:0.85rem;">
+                </div>
+
+                <div class="credentials-box" style="display:none;">
                     <h4>✅ Usuarios creados — Credenciales</h4>
-                    <div id="add-cred-lista-${club.club_code}"></div>
-                    <button class="btn-copy-all" onclick="copiarCredencialesClub('${club.club_code}')">📋 Copiar credenciales</button>
+
+                    <div class="club-credentials-list"></div>
+
+                    <button class="btn-copy-all">
+                        📋 Copiar credenciales
+                    </button>
                 </div>
             </details>
-        </div>`;
-    }).join('');
+        `;
+
+        // Nombre y código
+        const title = card.querySelector('.club-title');
+        title.textContent = club.club_name + ' ';
+
+        const codeSpan = document.createElement('span');
+
+        codeSpan.style.cssText =
+            'font-size:0.8rem;color:#888;font-weight:400;';
+
+        codeSpan.textContent = `(${code})`;
+        title.appendChild(codeSpan);
+
+        // Datos institucionales
+        card.querySelector('.club-president').textContent =
+            club.nom_presidente || '—';
+
+        card.querySelector('.club-dni').textContent =
+            club.dni_presidente || '—';
+
+        // Botones de gestión
+        card.querySelector('.btn-edit').addEventListener(
+            'click',
+            () => editarClub(code)
+        );
+
+        card.querySelector('.btn-danger').addEventListener(
+            'click',
+            () => eliminarClub(code, club.club_name)
+        );
+
+        // Colores corporativos
+        const colores = card.querySelector('.club-colors');
+
+        [
+            [club.color_primary, '#004d40'],
+            [club.color_secondary, '#1b5e20'],
+            [club.accent_color, '#26a69a']
+        ].forEach(([valor, defecto]) => {
+            const color = colorSeguro(valor, defecto);
+
+            const dot = document.createElement('span');
+            dot.className = 'color-dot';
+            dot.style.backgroundColor = color;
+
+            const label = document.createElement('span');
+            label.style.fontSize = '0.8rem';
+            label.textContent = color;
+
+            colores.append(dot, label);
+        });
+
+        // Usuarios del club
+        card.querySelector('.club-user-count').textContent =
+            `Usuarios (${usersClub.length}):`;
+
+        const usersList = card.querySelector('.club-users');
+
+        for (const role of [
+            'lider',
+            'administrador',
+            'voluntario'
+        ]) {
+            usersClub
+                .filter(u => u.role === role)
+                .forEach(u => {
+                    const row = document.createElement('span');
+
+                    const badge = document.createElement('span');
+                    badge.className =
+                        'role-badge ' + roleClass[role];
+
+                    badge.textContent = roleLabel[role];
+
+                    const texto = document.createTextNode(
+                        ' ' + u.username +
+                        (u.fullName ? ' · ' + u.fullName : '')
+                    );
+
+                    row.append(badge, texto);
+                    usersList.appendChild(row);
+                });
+        }
+
+        if (usersClub.length === 0) {
+            const empty = document.createElement('span');
+            empty.style.cssText =
+                'color:#888;font-size:0.85rem;';
+
+            empty.textContent = 'Sin usuarios aún';
+            usersList.appendChild(empty);
+        }
+
+        // Campos para añadir usuarios
+        const inputs = card.querySelector('.club-role-inputs');
+
+        [
+            ['lider', 'lider', 'Nº líderes', 10],
+            ['admin', 'administrador', 'Nº admins', 10],
+            ['vol', 'voluntario', 'Nº voluntarios', 50]
+        ].forEach(([suffix, role, labelText, max]) => {
+            const group = document.createElement('div');
+            group.className = 'form-group';
+
+            const label = document.createElement('label');
+
+            const badge = document.createElement('span');
+            badge.className =
+                'role-badge ' + roleClass[role];
+
+            badge.textContent = roleLabel[role];
+
+            const input = document.createElement('input');
+            input.type = 'number';
+            input.id = `add-num-${suffix}-${code}`;
+            input.value = '0';
+            input.min = '0';
+            input.max = String(max);
+            input.step = '1';
+            input.style.width = '70px';
+
+            label.htmlFor = input.id;
+
+            label.append(
+                badge,
+                document.createTextNode(' ' + labelText)
+            );
+
+            input.addEventListener(
+                'input',
+                () => previewNuevosUsuarios(code)
+            );
+
+            group.append(label, input);
+            inputs.appendChild(group);
+        });
+
+        // Identificadores utilizados por las funciones existentes
+        card.querySelector('.club-preview').id =
+            `add-preview-${code}`;
+
+        card.querySelector('.club-preview-list').id =
+            `add-preview-lista-${code}`;
+
+        card.querySelector('.club-user-message').id =
+            `add-user-msg-${code}`;
+
+        const credBox = card.querySelector('.credentials-box');
+        credBox.id = `add-cred-${code}`;
+
+        const credList = card.querySelector(
+            '.club-credentials-list'
+        );
+
+        credList.id = `add-cred-lista-${code}`;
+
+        card.querySelector('.btn-success').addEventListener(
+            'click',
+            () => añadirUsuariosAClub(code)
+        );
+
+        card.querySelector('.btn-copy-all').addEventListener(
+            'click',
+            () => copiarCredencialesClub(code)
+        );
+        const btnDescartar = document.createElement('button');
+
+btnDescartar.type = 'button';
+btnDescartar.className = 'btn-secondary';
+btnDescartar.textContent = '🗑 Descartar credenciales';
+btnDescartar.style.marginTop = '8px';
+
+btnDescartar.addEventListener(
+    'click',
+    () => descartarCredencialesClub(code)
+);
+
+credBox.appendChild(btnDescartar);
+
+        // Restaurar credenciales tras reconstruir la tarjeta
+        const anteriores = credencialesVisibles.get(code);
+
+        if (anteriores && anteriores.length > 0) {
+            credList.append(...anteriores);
+            credBox.style.display = 'block';
+            card.querySelector('details').open = true;
+        }
+
+        container.appendChild(card);
+    }
+
+    // Eliminar referencias de clubes que ya no existen
+    const codigosActuales = new Set(
+        allClubs.map(c => c.club_code)
+    );
+
+    for (const code of credencialesPorClub.keys()) {
+        if (!codigosActuales.has(code)) {
+            credencialesPorClub.delete(code);
+        }
+    }
 }
 function siguienteNumeroUsuario(prefix, existentes, reservados = new Set()) {
     const usernames = new Set(existentes.map(u => u.username.toLowerCase()));
@@ -1004,14 +2041,58 @@ function siguienteNumeroUsuario(prefix, existentes, reservados = new Set()) {
     reservados.add(numero);
     return numero;
 }
+const usuariosPendientesPorClub = new Map();
 function previewNuevosUsuarios(clubCode) {
-    const numLider = parseInt(document.getElementById(`add-num-lider-${clubCode}`).value) || 0;
-    const numAdmin = parseInt(document.getElementById(`add-num-admin-${clubCode}`).value) || 0;
-    const numVol   = parseInt(document.getElementById(`add-num-vol-${clubCode}`).value)   || 0;
+    if (isReservedClubCode(clubCode)) {
+        alert('El club SUPERADMIN es un club reservado del sistema.');
+        return;
+    }
 
-    const previewDiv = document.getElementById(`add-preview-${clubCode}`);
-    const listaDiv   = document.getElementById(`add-preview-lista-${clubCode}`);
+    if (operacionAdminEnCurso) {
+    return;
+}
+    const numLider = leerCantidadUsuarios(
+        `add-num-lider-${clubCode}`, 10
+    );
 
+    const numAdmin = leerCantidadUsuarios(
+        `add-num-admin-${clubCode}`, 10
+    );
+
+    const numVol = leerCantidadUsuarios(
+        `add-num-vol-${clubCode}`, 50
+    );
+
+    const previewDiv = document.getElementById(
+        `add-preview-${clubCode}`
+    );
+
+    const listaDiv = document.getElementById(
+        `add-preview-lista-${clubCode}`
+    );
+
+    const msgEl = document.getElementById(
+        `add-user-msg-${clubCode}`
+    );
+
+    usuariosPendientesPorClub.delete(clubCode);
+    listaDiv.replaceChildren();
+    msgEl.replaceChildren();
+    previewDiv.style.display = 'none';
+
+    if (
+        numLider === null ||
+        numAdmin === null ||
+        numVol === null
+    ) {
+        añadirAlertaSegura(
+            msgEl,
+            'error',
+            'Introduce cantidades enteras válidas: máximo 10 líderes, 10 administradores y 50 voluntarios.'
+        );
+
+        return;
+    }
     const existentes = allUsers.filter(u => u.clubCode === clubCode);
     const prefix = clubCode.toLowerCase();
     const usuarios = [];
@@ -1046,226 +2127,615 @@ function previewNuevosUsuarios(clubCode) {
             role: 'voluntario'
         });
     }
-    if (usuarios.length === 0) { previewDiv.style.display = 'none'; return; }
-
-    const roleClass = { lider: 'role-lider', administrador: 'role-admin', voluntario: 'role-voluntario' };
-    const roleLabel = { lider: 'LÍDER', administrador: 'ADMIN', voluntario: 'VOLUNTARIO' };
-
-    listaDiv.innerHTML = usuarios.map(u => `
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #e8eaf6;font-size:0.86rem;">
-            <span><span class="role-badge ${roleClass[u.role]}">${roleLabel[u.role]}</span> &nbsp;<strong>${u.username}</strong></span>
-            <span style="font-family:monospace;background:#fff;padding:3px 10px;border-radius:6px;border:1px solid #c5cae9;">${u.password}</span>
-        </div>`).join('');
-
-    // Guardar en dataset para usar al crear
-    previewDiv.dataset.usuarios = JSON.stringify(usuarios);
-    previewDiv.style.display = 'block';
-}
-
-async function añadirUsuariosAClub(clubCode) {
-    const previewDiv = document.getElementById(`add-preview-${clubCode}`);
-    const msgEl      = document.getElementById(`add-user-msg-${clubCode}`);
-    const credBox    = document.getElementById(`add-cred-${clubCode}`);
-    const credLista  = document.getElementById(`add-cred-lista-${clubCode}`);
-
-    const usuarios = previewDiv.dataset.usuarios ? JSON.parse(previewDiv.dataset.usuarios) : [];
-    if (usuarios.length === 0) {
-        msgEl.innerHTML = '<span style="color:#c62828">Indica cuántos usuarios quieres añadir primero.</span>';
+        if (usuarios.length === 0) {
         return;
     }
 
-    const headers = await getSuperadminHeaders();
+    renderPreviewUsuarios(listaDiv, usuarios);
+
+    usuariosPendientesPorClub.set(clubCode, usuarios);
+
+    previewDiv.style.display = 'block';
+}
+const credencialesPorClub = new Map();
+async function añadirUsuariosAClub(clubCode) {
+    if (isReservedClubCode(clubCode)) {
+        alert('El club SUPERADMIN es un club reservado del sistema.');
+        return;
+    }
+
+    if (operacionAdminEnCurso) {
+        return;
+    }
+
+    const msgEl = document.getElementById(
+        `add-user-msg-${clubCode}`
+    );
+
+    const usuarios = (
+        usuariosPendientesPorClub.get(clubCode) || []
+    ).map(u => ({ ...u }));
+
+    if (!msgEl) {
+        return;
+    }
+
+    msgEl.replaceChildren();
+    if (
+    !allClubs.some(c => c.club_code === clubCode) ||
+    !validarUsuariosPendientes(
+        usuarios,
+        clubCode,
+        leerCantidadUsuarios(`add-num-lider-${clubCode}`, 10),
+        leerCantidadUsuarios(`add-num-admin-${clubCode}`, 10),
+        leerCantidadUsuarios(`add-num-vol-${clubCode}`, 50)
+    )
+) {
+    añadirAlertaSegura(
+        msgEl,
+        'error',
+        'El club o la vista previa de usuarios no son válidos. Revisa las cantidades.'
+    );
+
+    return;
+}
+
+    if (usuarios.length === 0) {
+        añadirAlertaSegura(
+            msgEl,
+            'error',
+            'Indica cuántos usuarios quieres añadir primero.'
+        );
+
+        return;
+    }
+
+    if (!iniciarOperacionAdmin()) {
+        return;
+    }
+
     const creados = [];
     const fallidos = [];
 
-    for (const u of usuarios) {
+    const detalles = msgEl.closest('details');
+
+    const controles = detalles
+        ? [...detalles.querySelectorAll('input, button')]
+        : [];
+
+    const estadosAnteriores = controles.map(
+        el => el.disabled
+    );
+
+    try {
+        controles.forEach(el => {
+            el.disabled = true;
+        });
+
+        msgEl.textContent = 'Creando usuarios...';
+
+        const headers = await getSuperadminHeaders();
+
+        for (const u of usuarios) {
+            try {
+                const res = await fetch('/api/users', {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify({
+                        username: u.username,
+                        password: u.password,
+                        clubCode,
+                        role: u.role
+                    })
+                });
+
+                if (res.ok) {
+                    creados.push(u);
+                } else {
+                    fallidos.push({
+                        username: u.username,
+                        error: `HTTP ${res.status}`
+                    });
+                }
+
+            } catch {
+                fallidos.push({
+                    username: u.username,
+                    error: 'Resultado no confirmado'
+                });
+            }
+        }
+
+    } catch {
+        fallidos.push({
+            username: 'Operación',
+            error: 'No se ha podido completar la petición'
+        });
+
+    } finally {
         try {
-            const res = await fetch('/api/users', {
-                method: 'POST',
-                headers,
-                body: JSON.stringify({ username: u.username, password: u.password, clubCode, role: u.role })
+            usuariosPendientesPorClub.delete(clubCode);
+
+            const preview = document.getElementById(
+                `add-preview-${clubCode}`
+            );
+
+            const previewLista = document.getElementById(
+                `add-preview-lista-${clubCode}`
+            );
+
+            if (preview) {
+                preview.style.display = 'none';
+            }
+
+            if (previewLista) {
+                previewLista.replaceChildren();
+            }
+
+            [
+                'add-num-lider',
+                'add-num-admin',
+                'add-num-vol'
+            ].forEach(id => {
+                const el = document.getElementById(
+                    `${id}-${clubCode}`
+                );
+
+                if (el) {
+                    el.value = '0';
+                }
             });
-            if (res.ok) creados.push(u);
-            else { const e = await res.json(); fallidos.push({ ...u, error: e.error || 'Error' }); }
-        } catch(e) { fallidos.push({ ...u, error: e.message }); }
+
+            // Conservar credenciales anteriores.
+            if (creados.length > 0) {
+                const nuevasCredenciales = [
+                    `NUEVOS USUARIOS — Club: ${clubCode}`,
+                    ...creados.map(u =>
+                        `[${u.role.toUpperCase()}] ${u.username} / ${u.password}`
+                    )
+                ].join('\n');
+
+                const anteriores =
+                    credencialesPorClub.get(clubCode) || '';
+
+                credencialesPorClub.set(
+                    clubCode,
+                    anteriores
+                        ? anteriores + '\n\n' + nuevasCredenciales
+                        : nuevasCredenciales
+                );
+
+                const caja = document.getElementById(
+                    `add-cred-${clubCode}`
+                );
+
+                const lista = document.getElementById(
+                    `add-cred-lista-${clubCode}`
+                );
+
+                if (caja && lista) {
+                    renderCredencialesUsuarios(lista, creados);
+
+                    caja.style.display = 'block';
+                }
+            }
+
+            // Actualizar los datos después de conservar
+            // las credenciales confirmadas.
+            const datosActualizados = await cargarDatos();
+
+            if (datosActualizados) {
+                renderClubesList();
+            }
+
+            const mensaje = document.getElementById(
+                `add-user-msg-${clubCode}`
+            );
+
+            if (mensaje) {
+                mensaje.replaceChildren();
+
+                if (creados.length > 0) {
+                    añadirAlertaSegura(
+                        mensaje,
+                        'success',
+                        `✅ ${creados.length} usuario(s) creado(s).`
+                    );
+                }
+
+                if (fallidos.length > 0) {
+                    añadirAlertaSegura(
+                        mensaje,
+                        'error',
+                        '⚠️ Creaciones no confirmadas: ' +
+                        fallidos.map(u =>
+                            `${u.username} (${u.error})`
+                        ).join(', ') +
+                        '. Comprueba los usuarios antes de repetir la operación.'
+                    );
+                }
+
+                if (!datosActualizados) {
+                    añadirAlertaSegura(
+                        mensaje,
+                        'error',
+                        '⚠️ No se ha podido actualizar la lista de usuarios.'
+                    );
+                }
+
+                const details = mensaje.closest('details');
+
+                if (details) {
+                    details.open = true;
+                }
+            }
+
+        } finally {
+            controles.forEach((el, i) => {
+                el.disabled = estadosAnteriores[i];
+            });
+
+            finalizarOperacionAdmin();
+        }
     }
-
-    // Resetear inputs
-    ['add-num-lider', 'add-num-admin', 'add-num-vol'].forEach(id => {
-        const el = document.getElementById(`${id}-${clubCode}`);
-        if (el) el.value = '0';
-    });
-    previewDiv.style.display = 'none';
-    delete previewDiv.dataset.usuarios;
-
-    let msg = '';
-    if (creados.length > 0) msg += `<span style="color:#2e7d32">✅ ${creados.length} usuario(s) creado(s).</span> `;
-    if (fallidos.length > 0) msg += `<span style="color:#c62828">❌ ${fallidos.length} fallido(s): ${fallidos.map(u => u.username).join(', ')}</span>`;
-    msgEl.innerHTML = msg;
-
-    if (creados.length > 0) {
-        const roleLabel = { lider: 'LÍDER', administrador: 'ADMIN', voluntario: 'VOLUNTARIO' };
-        const roleClass = { lider: 'role-lider', administrador: 'role-admin', voluntario: 'role-voluntario' };
-        credLista.innerHTML = creados.map(u => `
-            <div class="credential-item">
-                <div class="user-info">
-                    <strong>${u.username}</strong>
-                    <span class="cred-role"><span class="role-badge ${roleClass[u.role]}">${roleLabel[u.role]}</span></span>
-                </div>
-                <span class="cred-pass">${u.password}</span>
-            </div>`).join('');
-        credBox.style.display = 'block';
-        credBox.dataset.copyData = 'NUEVOS USUARIOS — Club: ' + clubCode + '\n' +
-            creados.map(u => '[' + (roleLabel[u.role]||u.role) + '] ' + u.username + '  /  ' + u.password).join('\n');
-    }
-
-    await cargarDatos();
-    renderClubesList();
 }
+function descartarCredencialesClub(clubCode) {
+    if (operacionAdminEnCurso) {
+        return;
+    }
 
-function copiarCredencialesClub(clubCode) {
-    const text = document.getElementById(`add-cred-${clubCode}`)?.dataset.copyData || '';
-    navigator.clipboard.writeText(text).then(() => {
-        const btns = document.querySelectorAll('.btn-copy-all');
-        btns.forEach(b => { if (b.onclick?.toString().includes(clubCode)) { b.textContent = '✅ ¡Copiado!'; setTimeout(() => { b.textContent = '📋 Copiar credenciales'; }, 2000); } });
-    });
+    if (!credencialesPorClub.has(clubCode)) {
+        return;
+    }
+
+    if (!confirm(
+        'Se eliminarán las credenciales generadas para este club. ' +
+        '¿Has guardado una copia y quieres continuar?'
+    )) {
+        return;
+    }
+
+    credencialesPorClub.delete(clubCode);
+
+    const lista = document.getElementById(
+        `add-cred-lista-${clubCode}`
+    );
+
+    const caja = document.getElementById(
+        `add-cred-${clubCode}`
+    );
+
+    if (lista) {
+        lista.replaceChildren();
+    }
+
+    if (caja) {
+        caja.style.display = 'none';
+    }
+}
+async function copiarCredencialesClub(clubCode) {
+    const texto = credencialesPorClub.get(clubCode) || '';
+
+    const btn = document
+        .getElementById(`add-cred-${clubCode}`)
+        ?.querySelector('.btn-copy-all');
+
+    await copiarTextoCredenciales(texto, btn);
 }
 
 
 
 async function editarClub(clubCode) {
+    if (isReservedClubCode(clubCode)) {
+        alert('El club SUPERADMIN es un club reservado del sistema.');
+        return;
+    }
+
+    if (operacionAdminEnCurso) {
+    return;
+}
     const club = allClubs.find(c => c.club_code === clubCode);
     if (!club) return;
 
-    // Crear un modal para editar el club
+    cerrarModalEdicion();
+
     const modal = document.createElement('div');
+
     modal.style.cssText = `
-        position: fixed; top: 0; left: 0; right: 0; bottom: 0;
-        background: rgba(0,0,0,0.5); display: flex; align-items: center;
-        justify-content: center; z-index: 9999;
+        position:fixed;top:0;left:0;right:0;bottom:0;
+        background:rgba(0,0,0,0.5);
+        display:flex;align-items:center;
+        justify-content:center;z-index:9999;
     `;
 
     const form = document.createElement('div');
+
     form.style.cssText = `
-        background: #fff; border-radius: 12px; padding: 32px;
-        width: 90%; max-width: 600px; box-shadow: 0 8px 32px rgba(0,0,0,0.3);
-        max-height: 90vh; overflow-y: auto;
+        background:#fff;border-radius:12px;padding:32px;
+        width:90%;max-width:600px;
+        box-shadow:0 8px 32px rgba(0,0,0,0.3);
+        max-height:90vh;overflow-y:auto;
     `;
 
+    // Plantilla fija sin datos externos
     form.innerHTML = `
-        <h2 style="color: #1a237e; margin-bottom: 20px;">Editar Club: ${club.club_name}</h2>
-        
+        <h2 id="edit-club-title"
+            style="color:#1a237e;margin-bottom:20px;">
+        </h2>
+
         <div class="form-grid">
             <div class="form-group">
                 <label>Nombre del club *</label>
-                <input type="text" id="edit-club-name" value="${club.club_name}" placeholder="Ej: Club Deportivo Valencia">
+                <input type="text" id="edit-club-name"
+                    placeholder="Ej: Club Deportivo Valencia">
             </div>
+
             <div class="form-group">
                 <label>Nombre del presidente *</label>
-                <input type="text" id="edit-president" value="${club.nom_presidente || ''}" placeholder="Ej: Juan García López">
+                <input type="text" id="edit-president"
+                    placeholder="Ej: Juan García López">
             </div>
+
             <div class="form-group">
                 <label>DNI del presidente *</label>
-                <input type="text" id="edit-dni-president" value="${club.dni_presidente || ''}" placeholder="Ej: 23847146X">
+                <input type="text" id="edit-dni-president"
+                    placeholder="Ej: 23847146X">
             </div>
         </div>
-        <div style="margin-top: 20px;">
+
+        <div style="margin-top:20px;">
             <label style="font-size:0.85rem;font-weight:600;color:#444;display:block;margin-bottom:12px;">
                 Escudo del club
             </label>
 
             <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:16px;border:1.5px solid #e8eaf6;border-radius:10px;">
-                <div style="width:90px;height:90px;display:flex;align-items:center;justify-content:center;border:1px solid #e0e0e0;border-radius:10px;background:#fafafa;">
-                    ${club.shield_url
-                        ? `<img src="${club.shield_url}" alt="Escudo de ${club.club_name}" style="max-width:78px;max-height:78px;object-fit:contain;">`
-                        : `<span style="font-size:0.78rem;color:#999;text-align:center;">Sin escudo</span>`
-                    }
+
+                <div id="edit-shield-preview"
+                    style="width:90px;height:90px;display:flex;align-items:center;justify-content:center;border:1px solid #e0e0e0;border-radius:10px;background:#fafafa;">
                 </div>
 
                 <div style="flex:1;min-width:220px;">
-                    <input
-                        type="file"
+                    <input type="file"
                         id="edit-club-shield"
                         accept="image/jpeg,image/png,image/webp"
-                        style="width:100%;margin-bottom:8px;"
-                    >
+                        style="width:100%;margin-bottom:8px;">
+
                     <small style="display:block;color:#777;">
                         JPG, PNG o WebP. Máximo 2 MB.
                     </small>
 
-                    ${club.shield_url
-                        ? `<button
-                            type="button"
-                            class="btn-danger"
-                            style="margin-top:10px;"
-                            onclick="eliminarEscudoClub('${clubCode}')">
-                            Eliminar escudo
-                        </button>`
-                        : ''
-                    }
+                    <button type="button"
+                        id="edit-remove-shield"
+                        class="btn-danger"
+                        style="margin-top:10px;display:none;">
+                        Eliminar escudo
+                    </button>
                 </div>
-            </div>
-        </div>
-        <div style="margin-top: 20px;">
-            <label style="font-size:0.85rem;font-weight:600;color:#444;display:block;margin-bottom:12px;">Colores corporativos del club</label>
-            <div class="color-row">
-                <div class="color-picker-group">
-                    <label>Color primario</label>
-                    <input type="color" id="edit-color-primary" value="${club.color_primary || '#004d40'}">
-                </div>
-                <div class="color-picker-group">
-                    <label>Color secundario</label>
-                    <input type="color" id="edit-color-secondary" value="${club.color_secondary || '#1b5e20'}">
-                </div>
-                <div class="color-picker-group">
-                    <label>Color texto</label>
-                    <input type="color" id="edit-text-color" value="${club.text_color || '#f5f5f5'}">
-                </div>
-                <div class="color-picker-group">
-                    <label>Color acento</label>
-                    <input type="color" id="edit-accent-color" value="${club.accent_color || '#26a69a'}">
-                </div>
-            </div>
-            <div style="margin-top:14px;padding:16px;border-radius:10px;transition:all 0.3s;" id="edit-color-preview">
-                <span style="font-size:0.85rem;">Vista previa del tema del club</span>
             </div>
         </div>
 
-        <div style="display: flex; gap: 10px; margin-top: 24px; flex-wrap: wrap;">
-            <button class="btn-success" onclick="guardarCambiosClub('${clubCode}')">✅ Guardar cambios</button>
-            <button class="btn-secondary" onclick="cerrarModalEdicion()">❌ Cancelar</button>
+        <div style="margin-top:20px;">
+            <label style="font-size:0.85rem;font-weight:600;color:#444;display:block;margin-bottom:12px;">
+                Colores corporativos del club
+            </label>
+
+            <div class="color-row">
+                <div class="color-picker-group">
+                    <label>Color primario</label>
+                    <input type="color" id="edit-color-primary">
+                </div>
+
+                <div class="color-picker-group">
+                    <label>Color secundario</label>
+                    <input type="color" id="edit-color-secondary">
+                </div>
+
+                <div class="color-picker-group">
+                    <label>Color texto</label>
+                    <input type="color" id="edit-text-color">
+                </div>
+
+                <div class="color-picker-group">
+                    <label>Color acento</label>
+                    <input type="color" id="edit-accent-color">
+                </div>
+            </div>
+
+            <div id="edit-color-preview"
+                style="margin-top:14px;padding:16px;border-radius:10px;transition:all 0.3s;">
+            </div>
+        </div>
+
+        <div style="display:flex;gap:10px;margin-top:24px;flex-wrap:wrap;">
+
+            <button type="button"
+                id="edit-save-club"
+                class="btn-success">
+                ✅ Guardar cambios
+            </button>
+
+            <button type="button"
+                id="edit-cancel-club"
+                class="btn-secondary">
+                ❌ Cancelar
+            </button>
         </div>
     `;
 
     modal.appendChild(form);
     document.body.appendChild(modal);
 
-    // Guardar referencia del modal
     window.currentEditModal = modal;
 
-    // Actualizar preview de colores
+    // Datos institucionales
+    document.getElementById('edit-club-title').textContent =
+        'Editar Club: ' + club.club_name;
+
+    document.getElementById('edit-club-name').value =
+        club.club_name ?? '';
+
+    document.getElementById('edit-president').value =
+        club.nom_presidente ?? '';
+
+    document.getElementById('edit-dni-president').value =
+        club.dni_presidente ?? '';
+
+    // Validación de colores
+    function colorSeguro(valor, defecto) {
+        return typeof valor === 'string' &&
+            /^#[0-9a-fA-F]{6}$/.test(valor)
+            ? valor
+            : defecto;
+    }
+
+    document.getElementById('edit-color-primary').value =
+        colorSeguro(club.color_primary, '#004d40');
+
+    document.getElementById('edit-color-secondary').value =
+        colorSeguro(club.color_secondary, '#1b5e20');
+
+    document.getElementById('edit-text-color').value =
+        colorSeguro(club.text_color, '#f5f5f5');
+
+    document.getElementById('edit-accent-color').value =
+        colorSeguro(club.accent_color, '#26a69a');
+
+    // Escudo
+    const shieldPreview = document.getElementById(
+        'edit-shield-preview'
+    );
+
+    const removeShield = document.getElementById(
+        'edit-remove-shield'
+    );
+
+    function mostrarSinEscudo(texto = 'Sin escudo') {
+        const span = document.createElement('span');
+
+        span.style.cssText =
+            'font-size:0.78rem;color:#999;text-align:center;';
+
+        span.textContent = texto;
+
+        shieldPreview.replaceChildren(span);
+    }
+
+    mostrarSinEscudo();
+
+    if (club.shield_url) {
+        removeShield.style.display = 'inline-block';
+
+        removeShield.addEventListener(
+            'click',
+            () => eliminarEscudoClub(clubCode)
+        );
+
+        try {
+            const url = new URL(
+                club.shield_url,
+                window.location.origin
+            );
+
+            if (
+                url.protocol !== 'https:' &&
+                !(
+                    url.protocol === 'http:' &&
+                    url.origin === window.location.origin
+                )
+            ) {
+                throw new Error('URL no permitida');
+            }
+
+            const img = document.createElement('img');
+
+            img.alt = 'Escudo de ' + club.club_name;
+
+            img.style.cssText =
+                'max-width:78px;max-height:78px;object-fit:contain;';
+
+            img.referrerPolicy = 'no-referrer';
+
+            img.addEventListener('error', () => {
+                mostrarSinEscudo('Escudo no disponible');
+            });
+
+            img.src = url.href;
+
+            shieldPreview.replaceChildren(img);
+
+        } catch {
+            mostrarSinEscudo('Escudo no disponible');
+        }
+    }
+
+    // Vista previa segura de colores
     const updatePreview = () => {
         const p = document.getElementById('edit-color-primary').value;
         const s = document.getElementById('edit-color-secondary').value;
         const t = document.getElementById('edit-text-color').value;
         const a = document.getElementById('edit-accent-color').value;
-        const prev = document.getElementById('edit-color-preview');
-        prev.style.background = `linear-gradient(135deg, ${p}, ${s})`;
+
+        const prev = document.getElementById(
+            'edit-color-preview'
+        );
+
+        prev.style.background =
+            `linear-gradient(135deg, ${p}, ${s})`;
+
         prev.style.color = t;
-        prev.innerHTML = `<strong style="color:${t}">Vista previa del club</strong>
-            <span style="background:${a};color:#fff;padding:4px 14px;border-radius:16px;font-size:0.82rem;margin-left:12px;">Botón de ejemplo</span>`;
+
+        const title = document.createElement('strong');
+        title.style.color = t;
+        title.textContent = 'Vista previa del club';
+
+        const badge = document.createElement('span');
+
+        badge.style.cssText =
+            'color:#fff;padding:4px 14px;border-radius:16px;font-size:0.82rem;margin-left:12px;';
+
+        badge.style.backgroundColor = a;
+        badge.textContent = 'Botón de ejemplo';
+
+        prev.replaceChildren(title, badge);
     };
 
-    ['edit-color-primary', 'edit-color-secondary', 'edit-text-color', 'edit-accent-color'].forEach(id => {
-        document.getElementById(id).addEventListener('input', updatePreview);
+    [
+        'edit-color-primary',
+        'edit-color-secondary',
+        'edit-text-color',
+        'edit-accent-color'
+    ].forEach(id => {
+        document.getElementById(id).addEventListener(
+            'input',
+            updatePreview
+        );
     });
 
     updatePreview();
 
-    // Cerrar modal al hacer clic fuera
-    modal.addEventListener('click', (e) => {
-        if (e.target === modal) cerrarModalEdicion();
-    });
+    // Eventos sin interpolación de código
+    document.getElementById('edit-save-club').addEventListener(
+        'click',
+        () => guardarCambiosClub(clubCode)
+    );
+
+    document.getElementById('edit-cancel-club').addEventListener(
+    'click',
+    () => {
+        if (!operacionAdminEnCurso) {
+            cerrarModalEdicion();
+        }
+    }
+);
+
+modal.addEventListener('click', e => {
+    if (
+        e.target === modal &&
+        !operacionAdminEnCurso
+    ) {
+        cerrarModalEdicion();
+    }
+});
 }
 
 function cerrarModalEdicion() {
@@ -1274,23 +2744,103 @@ function cerrarModalEdicion() {
         delete window.currentEditModal;
     }
 }
+async function ejecutarOperacionClub(operacion) {
+    if (!adminToken || !iniciarOperacionAdmin()) {
+        return;
+    }
 
+    const modal = window.currentEditModal;
+
+    const controles = modal
+        ? [...modal.querySelectorAll('input, button, select')]
+        : [];
+
+    const estadosAnteriores = controles.map(
+        el => el.disabled
+    );
+
+    try {
+        controles.forEach(el => {
+            el.disabled = true;
+        });
+
+        const headers = await getSuperadminHeaders();
+
+        await operacion(headers);
+
+    } catch {
+        alert(
+            'No se ha podido confirmar la operación. ' +
+            'Recarga los datos antes de repetirla.'
+        );
+
+    } finally {
+        controles.forEach((el, i) => {
+            el.disabled = estadosAnteriores[i];
+        });
+
+        finalizarOperacionAdmin();
+    }
+}
+
+async function actualizarVistaClubes(mensaje, tipo = 'success') {
+    const actualizado = await cargarDatos();
+
+    if (actualizado) {
+        renderClubesList();
+    }
+
+    const alerta = document.getElementById('alert-clubes');
+
+    alerta.replaceChildren();
+
+    añadirAlertaSegura(alerta, tipo, mensaje);
+
+    if (!actualizado) {
+        añadirAlertaSegura(
+            alerta,
+            'error',
+            '⚠️ No se ha podido actualizar la lista. Recarga los datos.'
+        );
+    }
+}
 async function guardarCambiosClub(clubCode) {
+    if (isReservedClubCode(clubCode)) {
+        alert('El club SUPERADMIN es un club reservado del sistema.');
+        return;
+    }
+
+    if (operacionAdminEnCurso) {
+        return;
+    }
+
     const clubName = document.getElementById('edit-club-name').value.trim();
     const president = document.getElementById('edit-president').value.trim();
     const dniPresident = document.getElementById('edit-dni-president').value.trim();
+
     const colorP = document.getElementById('edit-color-primary').value;
     const colorS = document.getElementById('edit-color-secondary').value;
     const textColor = document.getElementById('edit-text-color').value;
     const accentColor = document.getElementById('edit-accent-color').value;
-    const shieldInput = document.getElementById('edit-club-shield');
-    const shieldFile = shieldInput?.files?.[0];
+
+    const shieldFile = document.getElementById(
+        'edit-club-shield'
+    )?.files?.[0];
+
+    if (!clubName || !president || !dniPresident) {
+        alert('Completa todos los datos obligatorios.');
+        return;
+    }
 
     if (shieldFile) {
-        const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+        const allowedTypes = [
+            'image/jpeg',
+            'image/png',
+            'image/webp'
+        ];
 
         if (!allowedTypes.includes(shieldFile.type)) {
-            alert('El escudo debe ser una imagen JPG, PNG o WebP.');
+            alert('El escudo debe ser JPG, PNG o WebP.');
             return;
         }
 
@@ -1300,14 +2850,10 @@ async function guardarCambiosClub(clubCode) {
         }
     }
 
-    if (!clubName || !president || !dniPresident) {
-        alert('⚠️ Nombre del club, presidente y DNI del presidente son obligatorios.');
-        return;
-    }
+    await ejecutarOperacionClub(async headers => {
+        const ruta = `/api/clubs/${encodeURIComponent(clubCode)}`;
 
-    const headers = await getSuperadminHeaders();
-    try {
-        const res = await fetch(`/api/clubs/${clubCode}`, {
+        const res = await fetch(ruta, {
             method: 'PATCH',
             headers,
             body: JSON.stringify({
@@ -1321,112 +2867,144 @@ async function guardarCambiosClub(clubCode) {
             })
         });
 
-        if (res.ok) {
-            if (shieldFile) {
+        if (!res.ok) {
+            alert(`No se ha confirmado la actualización (HTTP ${res.status}).`);
+            return;
+        }
+
+        let escudoConfirmado = true;
+
+        if (shieldFile) {
+            try {
                 const formData = new FormData();
+
                 formData.append('shield', shieldFile);
 
-                const shieldHeaders = await getSuperadminHeaders();
+                const shieldHeaders = { ...headers };
 
-                // FormData establece automáticamente su Content-Type.
                 delete shieldHeaders['Content-Type'];
                 delete shieldHeaders['content-type'];
 
-                const shieldRes = await fetch(`/api/clubs/${clubCode}/shield`, {
+                const shieldRes = await fetch(`${ruta}/shield`, {
                     method: 'POST',
                     headers: shieldHeaders,
                     body: formData
                 });
 
-                if (!shieldRes.ok) {
-                    let message = 'No se pudo actualizar el escudo';
+                escudoConfirmado = shieldRes.ok;
 
-                    try {
-                        const errorData = await shieldRes.json();
-                        message = errorData.message || message;
-                    } catch (_) {}
-
-                    alert(
-                        'Los datos del club se han guardado, pero hubo un problema con el escudo: ' +
-                        message
-                    );
-                    return;
-                }
+            } catch {
+                escudoConfirmado = false;
             }
-            cerrarModalEdicion();
-            await cargarDatos();
-            renderClubesList();
-            document.getElementById('alert-clubes').innerHTML =
-                '<div class="alert alert-success">✅ Club actualizado correctamente con todos los cambios.</div>';
-            setTimeout(() => { document.getElementById('alert-clubes').innerHTML = ''; }, 3000);
-        } else {
-            const err = await res.json();
-            alert('Error: ' + (err.message || 'No se pudo actualizar'));
         }
-    } catch(e) {
-        alert('Error de red: ' + e.message);
-    }
+
+        cerrarModalEdicion();
+
+        if (!escudoConfirmado) {
+            await actualizarVistaClubes(
+                '⚠️ Los datos del club se han guardado, pero no se ha confirmado la actualización del escudo.',
+                'error'
+            );
+
+            return;
+        }
+
+        await actualizarVistaClubes(
+            '✅ Club actualizado correctamente.'
+        );
+    });
 }
 async function eliminarEscudoClub(clubCode) {
+    if (isReservedClubCode(clubCode)) {
+        alert('El club SUPERADMIN es un club reservado del sistema.');
+        return;
+    }
+
+    if (operacionAdminEnCurso) {
+        return;
+    }
+
     if (!confirm('¿Seguro que quieres eliminar el escudo de este club?')) {
         return;
     }
 
-    const headers = await getSuperadminHeaders();
-
-    try {
-        const res = await fetch(`/api/clubs/${clubCode}/shield`, {
-            method: 'DELETE',
-            headers
-        });
+    await ejecutarOperacionClub(async headers => {
+        const res = await fetch(
+            `/api/clubs/${encodeURIComponent(clubCode)}/shield`,
+            {
+                method: 'DELETE',
+                headers
+            }
+        );
 
         if (!res.ok) {
-            let message = 'No se pudo eliminar el escudo';
-
-            try {
-                const errorData = await res.json();
-                message = errorData.message || message;
-            } catch (_) {}
-
-            alert('Error: ' + message);
+            alert(`No se ha confirmado la eliminación del escudo (HTTP ${res.status}).`);
             return;
         }
 
-        await cargarDatos();
-
         cerrarModalEdicion();
-        renderClubesList();
 
-        document.getElementById('alert-clubes').innerHTML =
-            '<div class="alert alert-success">✅ Escudo eliminado correctamente.</div>';
-
-        setTimeout(() => {
-            document.getElementById('alert-clubes').innerHTML = '';
-        }, 3000);
-
-    } catch (e) {
-        alert('Error de red: ' + e.message);
-    }
+        await actualizarVistaClubes(
+            '✅ Escudo eliminado correctamente.'
+        );
+    });
 }
 
 async function eliminarClub(clubCode, clubName) {
-    if (!confirm(`¿Seguro que quieres eliminar el club "${clubName}" (${clubCode})?\n\nEsta acción no se puede deshacer y eliminará el club de la base de datos.`)) return;
-
-    const headers = await getSuperadminHeaders();
-    try {
-        const res = await fetch(`/api/clubs/${clubCode}`, { method: 'DELETE', headers });
-        if (res.ok) {
-            await cargarDatos();
-            renderClubesList();
-            document.getElementById('alert-clubes').innerHTML =
-                `<div class="alert alert-success">✅ Club "${clubName}" eliminado.</div>`;
-            setTimeout(() => { document.getElementById('alert-clubes').innerHTML = ''; }, 3000);
-        } else {
-            alert('No se pudo eliminar el club.');
-        }
-    } catch(e) {
-        alert('Error de red: ' + e.message);
+    if (operacionAdminEnCurso) {
+        return;
     }
+
+    if (isReservedClubCode(clubCode)) {
+        alert('No se puede eliminar el club reservado del sistema.');
+        return;
+    }
+
+    if (!confirm(
+        `¿Seguro que quieres eliminar el club "${clubName}" (${clubCode})?\n\n` +
+        'Esta acción no se puede deshacer.'
+    )) {
+        return;
+    }
+
+    await ejecutarOperacionClub(async headers => {
+        const res = await fetch(
+            `/api/clubs/${encodeURIComponent(clubCode)}`,
+            {
+                method: 'DELETE',
+                headers
+            }
+        );
+
+        if (!res.ok) {
+            const mensajes = {
+                400: 'El código del club no es válido.',
+                401: 'La sesión no es válida o ha caducado.',
+                403: 'No tienes permiso para eliminar este club.',
+                404: 'El club no existe. Recarga los datos.',
+                409: 'No se puede eliminar el club porque tiene usuarios, referencias asociadas o un escudo pendiente de revisión.'
+            };
+
+            alert(
+                mensajes[res.status] ||
+                'No se ha podido confirmar la eliminación. Recarga los datos antes de repetirla.'
+            );
+
+            return;
+        }
+
+        const data = await res.json();
+
+        if (typeof data?.cleanupPending !== 'boolean') {
+            throw new Error('RESPUESTA_ELIMINACION_NO_VALIDA');
+        }
+
+        await actualizarVistaClubes(
+            data.cleanupPending
+                ? `✅ Club "${clubName}" eliminado. La limpieza del escudo queda programada.`
+                : `✅ Club "${clubName}" eliminado.`
+        );
+    });
 }
 </script>
 </body>
