@@ -1517,8 +1517,17 @@ async function initializePage() {
     if (zipButton) {
         zipButton.disabled = !esResponsable;
     }
+    // Historial de correcciones reservado para futuras mejoras.
+    // Se mantiene el registro de auditoría en la base de datos.
     if (correctionsHistoryControl) {
-        correctionsHistoryControl.hidden = !esResponsable;
+        correctionsHistoryControl.hidden = true;
+    }
+
+    const correctionsHistorySection =
+        document.getElementById('corrections-history');
+
+    if (correctionsHistorySection) {
+        correctionsHistorySection.hidden = true;
     }
 }
 
