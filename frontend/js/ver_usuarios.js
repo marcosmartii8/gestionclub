@@ -317,16 +317,24 @@ async function editUser(encodedKey) {
         }
         
         // Mostrar el modal con los datos actuales
-        document.getElementById('editUsername').value = user.username;
+        const context = getUserManagementContext();
+
+const canChangeUsername =
+    context.role === 'lider' &&
+    !context.isSuperadmin &&
+    user.clubCode === context.clubCode &&
+    canManageListedUser(user);
+
+const usernameInput = document.getElementById('editUsername');
+
+usernameInput.value = user.username;
+usernameInput.readOnly = !canChangeUsername;
+
+document.getElementById('editUsernameHelp').textContent =
+    canChangeUsername
+        ? 'Puedes cambiar el nombre de usuario. El anterior quedará reservado.'
+        : 'No tienes permisos para modificar el nombre de usuario.';
         document.getElementById('editPassword').value = '';
-        document.getElementById('editFullName').value = user.fullName || '';
-        document.getElementById('editEmail').value = user.email || '';
-        document.getElementById('editDni').value = user.dni || '';
-        document.getElementById('editAddress').value = user.address || '';
-        document.getElementById('editCity').value = user.city || '';
-        document.getElementById('editPostalCode').value = user.postalCode || '';
-        document.getElementById('editPhone').value = user.phone || '';
-        document.getElementById('editKm').value = user.km ?? '';
         document.getElementById('originalUsername').value = user.username;
         document.getElementById('editModal').style.display = 'block';
         
@@ -348,7 +356,10 @@ async function saveUserChanges(event) {
     if (submitButton) submitButton.disabled = true;
 
     const originalUsername = document.getElementById('originalUsername').value;
-    const newPassword = document.getElementById('editPassword').value;
+const newUsername = document.getElementById('editUsername').value.trim();
+const newPassword = document.getElementById('editPassword').value;
+
+const usernameChanged = newUsername !== originalUsername;
 
     if (!originalUsername) {
         notify('No se ha identificado el usuario', 'error');
@@ -374,17 +385,47 @@ async function saveUserChanges(event) {
     }
 
     try {
-        const payload = {
-            fullName: document.getElementById('editFullName').value,
-            email: document.getElementById('editEmail').value,
-            dni: document.getElementById('editDni').value,
-            address: document.getElementById('editAddress').value,
-            city: document.getElementById('editCity').value,
-            postalCode: document.getElementById('editPostalCode').value,
-            phone: document.getElementById('editPhone').value,
-            km: document.getElementById('editKm').value
-        };
-        if (newPassword) payload.password = newPassword;
+        if (!usernameChanged && !newPassword) {
+    closeEditModal();
+    return;
+}
+
+if (usernameChanged && newPassword) {
+    notify(
+        'Debes cambiar el nombre de usuario y la contraseña por separado',
+        'error'
+    );
+    return;
+}
+
+const payload = {};
+
+if (usernameChanged) {
+
+    if (document.getElementById('editUsername').readOnly) {
+        notify('No tienes permisos para cambiar el nombre de usuario', 'error');
+        return;
+    }
+
+    if (!/^[A-Za-z0-9_-]{1,100}$/.test(newUsername)) {
+        notify('El nombre de usuario no es válido', 'error');
+        return;
+    }
+
+    if (!window.confirm(
+        '¿Quieres cambiar el nombre de usuario? ' +
+        'El usuario deberá iniciar sesión con su nuevo nombre. ' +
+        'El nombre anterior no podrá reutilizarse.'
+    )) {
+        return;
+    }
+
+    payload.username = newUsername;
+}
+
+if (newPassword) {
+    payload.password = newPassword;
+}
 
         const res = await fetch(
             `/api/users/${encodeURIComponent(originalUsername)}`,
@@ -467,7 +508,7 @@ function redirectToPersonalizedInterface() {
         notify('Error: Usuario no identificado.', 'error');
         window.location.href = 'inicio_app1.html';
     }
-
+}
     async function descargarAcuerdo(encodedKey) {
         const username = decodeURIComponent(encodedKey);
         try {
@@ -694,7 +735,7 @@ function redirectToPersonalizedInterface() {
     }
 
     window.descargarAcuerdo = descargarAcuerdo;
-}
+
 
 function exportToExcel() {
     try {

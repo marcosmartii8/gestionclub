@@ -2407,6 +2407,30 @@ app.put('/api/users/:username', requireAuthenticated, requireSelfOrRole('usernam
     // Proteger la jerarquía de permisos entre usuarios.
 const isSelf = requester.username === oldUsername;
 
+// Los datos personales solo puede modificarlos
+// el propio titular de la cuenta.
+const personalFields = [
+    'fullName',
+    'email',
+    'dni',
+    'address',
+    'phone',
+    'km',
+    'city',
+    'postalCode'
+];
+
+if (
+    !isSelf &&
+    personalFields.some(field =>
+        Object.prototype.hasOwnProperty.call(req.body, field)
+    )
+) {
+    return res.status(403).json({
+        error: 'Los datos personales solo pueden modificarse desde el perfil del propio usuario'
+    });
+}
+
 if (!requesterIsSuperadmin && !isSelf) {
     if (
         targetUser.role === 'lider' ||
@@ -2480,10 +2504,96 @@ if (km !== undefined) {
         });
     }
 }
-   // El nombre de usuario es un identificador permanente.
+   // Cambio seguro de username mediante RPC.
 if (newUsername !== undefined && newUsername !== oldUsername) {
-    return res.status(409).json({
-        error: 'El nombre de usuario no se puede modificar'
+
+    if (
+        !isLeader ||
+        requesterIsSuperadmin ||
+        isSelf ||
+        targetUser.club_code !== requester.clubCode ||
+        !['administrador', 'voluntario'].includes(targetUser.role)
+    ) {
+        return res.status(403).json({
+            error: 'No tienes permisos para cambiar este nombre de usuario'
+        });
+    }
+
+    // Evitar actualizaciones parciales.
+    if (
+        [
+            password,
+            clubCode,
+            role,
+            fullName,
+            email,
+            dni,
+            address,
+            phone,
+            km,
+            city,
+            postalCode
+        ].some(value => value !== undefined)
+    ) {
+        return res.status(409).json({
+            error: 'El cambio de nombre de usuario debe realizarse por separado'
+        });
+    }
+
+    const { data: renameResult, error: renameError } =
+        await supabase.rpc(
+            'cambiar_username_usuario_seguro',
+            {
+                p_actor: requester.username,
+                p_username_actual: oldUsername,
+                p_username_nuevo: newUsername
+            }
+        );
+
+    if (renameError) {
+
+    if (renameError.code === '23505') {
+        return res.status(409).json({
+            error: 'El nombre de usuario ya está en uso o está reservado'
+        });
+    }
+
+    if (renameError.code === '23514') {
+        return res.status(409).json({
+            error: 'No se puede cambiar el nombre de usuario mientras existan justificantes pendientes de procesar'
+        });
+    }
+
+    return respondUserRpcError(
+        res,
+        renameError,
+        'Error en cambiar_username_usuario_seguro',
+        'error'
+    );
+}
+
+    if (
+        renameResult?.success !== true ||
+        renameResult.username !== newUsername ||
+        renameResult.username_anterior !== oldUsername ||
+        renameResult.club_code !== targetUser.club_code
+    ) {
+        logSafeError(
+            'Respuesta no válida de cambiar_username_usuario_seguro',
+            { code: 'RPC_RESPONSE_INVALID' }
+        );
+
+        return res.status(500).json({
+            error: 'No se pudo confirmar el cambio de nombre de usuario'
+        });
+    }
+
+    return res.json({
+        message: 'Nombre de usuario actualizado correctamente',
+        user: mapUserForClient({
+            ...targetUser,
+            username: newUsername
+        }, true)
     });
 }
 
@@ -3406,7 +3516,7 @@ app.post(
 
       const { data: targetUser, error: targetUserError } = await supabase
         .from('users')
-        .select('username, club_code')
+        .select('username, club_code, storage_key')
         .eq('username', targetUsername)
         .maybeSingle();
 
@@ -3454,7 +3564,13 @@ app.post(
       }
 
       const clubPart = normalizeStoragePart(targetUser.club_code);
-      const userPart = normalizeStoragePart(targetUser.username);
+      const userPart = targetUser.storage_key;
+
+if (typeof userPart !== 'string' || !/^[a-z0-9_]+$/.test(userPart)) {
+  return res.status(500).json({
+    message: 'Identidad de almacenamiento no válida'
+  });
+}
       const monthPart = String(month + 1).padStart(2, '0');
 
       const storageFolder = [
@@ -3621,8 +3737,8 @@ app.get(
       const { data: propietario, error: usuarioError } =
         await supabase
           .from('users')
-          .select('username, club_code')
-          .eq('username', formulario.username)
+          .select('username, club_code, storage_key')
+.eq('username', formulario.username)
           .maybeSingle();
 
       if (usuarioError) throw usuarioError;
@@ -3663,9 +3779,18 @@ app.get(
         });
       }
 
-      const prefijo =
-        `clubs/${normalizeStoragePart(propietario.club_code)}` +
-        `/usuarios/${normalizeStoragePart(propietario.username)}/`;
+      if (
+  typeof propietario.storage_key !== 'string' ||
+  !/^[a-z0-9_]+$/.test(propietario.storage_key)
+) {
+  return res.status(500).json({
+    message: 'Identidad de almacenamiento no válida'
+  });
+}
+
+const prefijo =
+  `clubs/${normalizeStoragePart(propietario.club_code)}` +
+  `/usuarios/${propietario.storage_key}/`;
 
       if (
         !storagePath.startsWith(prefijo) ||
@@ -3757,7 +3882,7 @@ if (
 // Obtener únicamente los usuarios del club autenticado
 let usersQuery = supabase
   .from('users')
-  .select('username, full_name')
+  .select('username, full_name, storage_key')
   .eq('club_code', requester.clubCode);
 
 // Si se ha seleccionado un voluntario, filtrar por él
@@ -3778,7 +3903,12 @@ if (usersError) {
 const allowedUsernames = (clubUsers || [])
   .map(user => user.username)
   .filter(Boolean);
-
+const storageKeysPorUsuario = new Map(
+  (clubUsers || []).map(user => [
+    user.username,
+    user.storage_key
+  ])
+);
 // No permitir descargar justificantes de otros clubes
 if (allowedUsernames.length === 0) {
   return res.status(404).json({
@@ -3896,7 +4026,16 @@ const justificantesSegurosZIP = justificantesZIP
     if (!storagePath) return null;
 
     const club = normalizeStoragePart(requester.clubCode);
-    const voluntario = normalizeStoragePart(gasto.formulario.username);
+    const voluntario = storageKeysPorUsuario.get(
+  gasto.formulario.username
+);
+
+if (
+  typeof voluntario !== 'string' ||
+  !/^[a-z0-9_]+$/.test(voluntario)
+) {
+  return null;
+}
 
     const prefijoAutorizado =
       `clubs/${club}/usuarios/${voluntario}/`;

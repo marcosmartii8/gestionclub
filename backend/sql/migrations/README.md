@@ -147,3 +147,81 @@ frontend actualizados.
 4. Validar que líder y superadministrador pueden editar únicamente los datos
    permitidos por su rol y que el acuerdo permanece bloqueado en producción
    mientras la cláusula quinta esté pendiente de revisión jurídica.
+## Bloque 5.1: identidad Storage y cambio seguro de username
+
+Aplicar despues de los bloques 1, 2, 3, 4 y de la migracion
+del acuerdo de voluntariado.
+
+Orden obligatorio de las nuevas migraciones:
+
+1. migracion_identidad_storage_usuarios.sql
+2. migracion_cambio_username_seguro.sql
+
+Ambas migraciones se han aplicado y validado en GestDeVol-Pruebas.
+
+### Identidad permanente de almacenamiento
+
+- users.storage_key identifica permanentemente la ruta Storage.
+- Se inicializa a partir del username original.
+- No cambia cuando se modifica el username.
+- No requiere mover ni renombrar los justificantes existentes.
+- Las RPC y el backend utilizan storage_key para validar las rutas.
+
+### Cambio seguro de username
+
+- Solo el lider puede cambiar el username de administradores
+  y voluntarios de su propio club.
+- No se permite cambiar el username propio.
+- Los usernames anteriores quedan reservados permanentemente.
+- El cambio de username y contraseña debe realizarse por separado.
+- Los formularios y las referencias de propietario se actualizan
+  de forma transaccional.
+- Se conservan los actores y datos historicos de auditoria.
+- Las sesiones asociadas al username anterior dejan de ser validas
+  en las rutas que verifican la identidad actual.
+- Los datos personales solo pueden editarse desde el propio perfil.
+- El cambio se bloquea si existen justificantes pendientes
+  de procesar.
+
+### Pruebas SQL
+
+- tests/pruebas_identidad_storage_rollback.sql
+- tests/pruebas_cambio_username_rollback.sql
+
+Ejecutar exclusivamente en un entorno de pruebas compatible.
+Ambos archivos deben finalizar con ROLLBACK.
+
+Revisar los fixtures antes de repetir las pruebas, especialmente
+si los usernames originales ya han sido modificados.
+
+### Validaciones realizadas
+
+- Cambio real de username.
+- Conservacion de formularios, gastos y justificantes.
+- Acceso con el nuevo username.
+- Rechazo del acceso con el username anterior.
+- Subida y descarga de justificantes despues del cambio.
+- Descarga ZIP.
+- Siete pruebas HTTP negativas de seguridad superadas.
+- Bloqueo concurrente de la RPC en PostgreSQL.
+- Registro de caducidad y cola de eliminacion con ROLLBACK.
+- Cambio de contraseña y edicion del perfil personal.
+
+### Requisitos antes del despliegue en produccion
+
+- Realizar copias de seguridad de base de datos y Storage.
+- Validar las migraciones sobre una copia aislada de produccion.
+- Revisar referencias adicionales a users.username, incluyendo
+  las tablas y funcionalidades de notificaciones Push.
+- Revisar el alcance de la autorizacion interna de los triggers.
+- Validar justificantes existentes antes de las migraciones.
+- Validar la eliminacion fisica automatica de justificantes.
+- Completar las pruebas de concurrencia HTTP.
+- Detener los escritores y programadores durante la migracion.
+- Desplegar conjuntamente el backend y frontend compatibles.
+
+No volver a ejecutar migraciones ya aplicadas.
+No ejecutar archivos de respaldo ni variantes duplicadas.
+
+La validacion en GestDeVol-Pruebas no autoriza el despliegue
+en produccion.
