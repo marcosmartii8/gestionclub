@@ -11,7 +11,103 @@
 
             return { ...extraHeaders };
         }
+        function comprobarEspacioFilaPDF(doc, posicionY, alturaFila) {
+    const limiteInferior = doc.internal.pageSize.getHeight() - 15;
 
+    if (posicionY + alturaFila + 7 <= limiteInferior) {
+        return posicionY;
+    }
+
+    doc.addPage();
+
+    const y = 20;
+
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(0, 77, 64);
+    doc.setFillColor(224, 247, 250);
+
+    doc.rect(8, y - 5, 40, 8, 'F');
+    doc.rect(53, y - 5, 60, 8, 'F');
+    doc.rect(118, y - 5, 40, 8, 'F');
+
+    doc.text("Fecha", 10, y);
+    doc.text("Concepto", 55, y);
+    doc.text("Importe (€)", 120, y);
+
+    return y + 7;
+}
+        function dibujarFilaGastoPDF(doc, posicionY, exp, idx) {
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "bold");
+
+    const conceptoLineas = doc.splitTextToSize(
+        String(exp.concept || ''), 55
+    );
+
+    if (conceptoLineas.length === 0) {
+        conceptoLineas.push('');
+    }
+
+    const alturaLinea = 4.5;
+    const limiteInferior = doc.internal.pageSize.getHeight() - 15;
+
+    const maxLineasPagina = Math.max(
+        1,
+        Math.floor((limiteInferior - 27 - 14) / alturaLinea) + 1
+    );
+
+    for (let inicio = 0; inicio < conceptoLineas.length; inicio += maxLineasPagina) {
+        const fragmento = conceptoLineas.slice(
+            inicio,
+            inicio + maxLineasPagina
+        );
+
+        const alturaFila = 7 + (fragmento.length - 1) * alturaLinea;
+
+        posicionY = comprobarEspacioFilaPDF(
+            doc, posicionY, alturaFila
+        );
+
+        if (idx % 2 === 0) {
+            doc.setFillColor(249, 249, 249);
+        } else {
+            doc.setFillColor(224, 247, 250);
+        }
+
+        doc.rect(8, posicionY - 4, 40, alturaFila, 'F');
+        doc.rect(53, posicionY - 4, 60, alturaFila, 'F');
+        doc.rect(118, posicionY - 4, 40, alturaFila, 'F');
+
+        doc.setTextColor(44, 62, 80);
+
+        if (inicio === 0) {
+            doc.text(
+                String(exp.date || ''),
+                10, posicionY,
+                { maxWidth: 35 }
+            );
+
+            doc.text(
+                String((parseFloat(exp.amount) || 0).toFixed(2)),
+                120, posicionY,
+                { maxWidth: 35 }
+            );
+        }
+
+        fragmento.forEach((linea, indice) => {
+            doc.text(
+                linea,
+                55,
+                posicionY + indice * alturaLinea
+            );
+        });
+
+        posicionY += alturaFila;
+    }
+
+    return posicionY;
+}
         // --- Lógica principal ---
         // 1. Obtener usuarios con formularios
         const userSelect = document.getElementById('user-select');
@@ -309,7 +405,28 @@
 
             // Gasto por dietas
             const semanas = parseInt(formData.weeksInMonth) || 0;
-            const importeDietas = (semanas * 15).toFixed(2);
+            const valorImporte = formData.importeSemanalAplicado
+    ?? formData.importe_semanal_aplicado;
+
+if (
+    (typeof valorImporte !== 'number' &&
+     typeof valorImporte !== 'string') ||
+    !/^\d+(?:\.\d{1,2})?$/.test(String(valorImporte))
+) {
+    throw new Error('Importe semanal aplicado no válido');
+}
+
+const importeSemanal = Number(valorImporte);
+
+if (
+    !Number.isFinite(importeSemanal) ||
+    importeSemanal < 0 ||
+    importeSemanal > 99999999.99
+) {
+    throw new Error('Importe semanal aplicado fuera de rango');
+}
+
+const importeDietas = (semanas * importeSemanal).toFixed(2);
 
             // Tabla de gastos de transporte
             const transportExpenses = (formData.transportExpenses || []);
@@ -386,16 +503,31 @@
                 // Tabla de desplazamientos
                 let matchRowsCount = matchRows.length + 3; // filas + totales
                 y += 7 + matchRowsCount * 7 * (fontSize / 10) + 3;
-                // Tabla de transporte
-                if (transportRows.length > 0) {
-                    y += 7 + (transportRows.length + 1) * 7 * (fontSize / 10) + 10;
-                } else {
-                    y += 5;
-                }
-                // Tabla de dietas
-                if (dietRows.length > 0) {
-                    y += 7 + (dietRows.length + 1) * 7 * (fontSize / 10);
-                }
+                // Estimar altura de las filas con conceptos largos
+const estimarAlturaGastos = gastos => {
+    return gastos.reduce((total, gasto) => {
+        const lineas = estimateWrappedLines(gasto.concept, 25);
+        return total + 7 + (lineas - 1) * 4.5;
+    }, 0);
+};
+
+// Tabla de transporte
+if (transportRows.length > 0) {
+    y += 30 + estimarAlturaGastos(
+        formData.transportExpenses || []
+    );
+} else {
+    y += 5;
+}
+
+// Tabla de dietas
+if (dietRows.length > 0) {
+    y += 30 + estimarAlturaGastos(
+        formData.dietExpenses || []
+    );
+} else {
+    y += 5;
+}
                 // Bloque de dietas sin justificación, siempre visible
                 y += 13;
                 y += 10; // total gastos
@@ -552,6 +684,10 @@
 
             // Tabla de gastos de transporte (mejor visualización)
             if (transportRows.length > 0) {
+                if (y + 25 > doc.internal.pageSize.getHeight() - 15) {
+        doc.addPage();
+        y = 15;
+    }
                 doc.setFontSize(12);
                 doc.setTextColor(colorHeader);
                 doc.setFont("helvetica", "bold");
@@ -568,23 +704,10 @@
                 doc.text(transportHeaders[0], 10, y);
                 doc.text(transportHeaders[1], 55, y);
                 doc.text(transportHeaders[2], 120, y);
-                let tRowY = y + 6;
-                (formData.transportExpenses || []).forEach((exp, idx) => {
-                    if (idx % 2 === 0) {
-                        doc.setFillColor(249, 249, 249);
-                    } else {
-                        doc.setFillColor(224, 247, 250);
-                    }
-                    doc.rect(10 - 2, tRowY - 4, 40, 7, 'F');
-                    doc.rect(55 - 2, tRowY - 4, 60, 7, 'F');
-                    doc.rect(120 - 2, tRowY - 4, 40, 7, 'F');
-                    doc.setTextColor(44, 62, 80);
-                    doc.text(String(exp.date || ''), 10, tRowY, { maxWidth: 35 });
-                    doc.text(String(exp.concept || ''), 55, tRowY, { maxWidth: 55 });
-                    doc.text(String((parseFloat(exp.amount) || 0).toFixed(2)), 120, tRowY, { maxWidth: 35 });
-                    tRowY += 7;
-                    if (tRowY > 270) { doc.addPage(); tRowY = 15; }
-                });
+                let tRowY = y + 7;
+               (formData.transportExpenses || []).forEach((exp, idx) => {
+    tRowY = dibujarFilaGastoPDF(doc, tRowY, exp, idx);
+});
                 // Fila total gasto transporte
                 doc.setFillColor(178, 223, 219);
                 doc.rect(10 - 2, tRowY - 4, 110, 7, 'F');
@@ -599,6 +722,10 @@
 
             // Tabla de gastos en dietas (igual visual que transporte)
             if (dietRows.length > 0) {
+                if (y + 25 > doc.internal.pageSize.getHeight() - 15) {
+    doc.addPage();
+    y = 15;
+}
                 doc.setFontSize(12);
                 doc.setTextColor(colorHeader);
                 doc.setFont("helvetica", "bold");
@@ -615,23 +742,10 @@
                 doc.text(dietHeaders[0], 10, y);
                 doc.text(dietHeaders[1], 55, y);
                 doc.text(dietHeaders[2], 120, y);
-                let dRowY = y + 6;
+                let dRowY = y + 7;
                 (formData.dietExpenses || []).forEach((exp, idx) => {
-                    if (idx % 2 === 0) {
-                        doc.setFillColor(249, 249, 249);
-                    } else {
-                        doc.setFillColor(224, 247, 250);
-                    }
-                    doc.rect(10 - 2, dRowY - 4, 40, 7, 'F');
-                    doc.rect(55 - 2, dRowY - 4, 60, 7, 'F');
-                    doc.rect(120 - 2, dRowY - 4, 40, 7, 'F');
-                    doc.setTextColor(44, 62, 80);
-                    doc.text(String(exp.date || ''), 10, dRowY, { maxWidth: 35 });
-                    doc.text(String(exp.concept || ''), 55, dRowY, { maxWidth: 55 });
-                    doc.text(String((parseFloat(exp.amount) || 0).toFixed(2)), 120, dRowY, { maxWidth: 35 });
-                    dRowY += 7;
-                    if (dRowY > 270) { doc.addPage(); dRowY = 15; }
-                });
+    dRowY = dibujarFilaGastoPDF(doc, dRowY, exp, idx);
+});
                 // Fila total gasto dietas
                 doc.setFillColor(178, 223, 219);
                 doc.rect(10 - 2, dRowY - 4, 110, 7, 'F');
@@ -645,11 +759,15 @@
             }
 
             // Añadir gasto por dietas (sin justificación) siempre, aunque no haya gastos con justificación
+            if (y + 15 > doc.internal.pageSize.getHeight() - 15) {
+    doc.addPage();
+    y = 15;
+}
             doc.setFillColor(232, 245, 233);
             doc.roundedRect(8, y - 2, 194, 9, 2, 2, 'F');
             doc.setFontSize(11);
             doc.setTextColor(56, 142, 60);
-            doc.text(`Gasto por dietas (sin justificación): ${semanas} semanas x 15€ = ${importeDietas} €`, 12, y + 5);
+            doc.text(`Gasto por dietas (sin justificación): ${semanas} semanas x ${importeSemanal.toFixed(2)}€ = ${importeDietas} €`, 12, y + 5);
             y += 13;
 
             // Eliminar los textos debajo de la tabla de gasto en dietas:
@@ -660,6 +778,12 @@
             // doc.text(`Semanas en el mes: ${formData.weeksInMonth || ''}`, 10, y); y += 10;
 
             // Total de gastos antes de la firma
+            const alturaPagina = doc.internal.pageSize.getHeight();
+
+if (y + 65 > alturaPagina - 15) {
+    doc.addPage();
+    y = 15;
+}
             doc.setFontSize(13);
             doc.setTextColor(233, 30, 99);
             doc.setFont("helvetica", "bold");
@@ -815,7 +939,28 @@
 
             // Gasto por dietas
             const semanas = parseInt(formData.weeksInMonth) || 0;
-            const importeDietas = (semanas * 15).toFixed(2);
+            const valorImporte = formData.importeSemanalAplicado
+    ?? formData.importe_semanal_aplicado;
+
+if (
+    (typeof valorImporte !== 'number' &&
+     typeof valorImporte !== 'string') ||
+    !/^\d+(?:\.\d{1,2})?$/.test(String(valorImporte))
+) {
+    throw new Error('Importe semanal aplicado no válido');
+}
+
+const importeSemanal = Number(valorImporte);
+
+if (
+    !Number.isFinite(importeSemanal) ||
+    importeSemanal < 0 ||
+    importeSemanal > 99999999.99
+) {
+    throw new Error('Importe semanal aplicado fuera de rango');
+}
+
+const importeDietas = (semanas * importeSemanal).toFixed(2);
 
             // Tabla de gastos de transporte
             const transportExpenses = (formData.transportExpenses || []);
@@ -984,15 +1129,23 @@
             y = rowY + 3;
 
             // Gasto por dietas en caja
+            if (y + 15 > doc.internal.pageSize.getHeight() - 15) {
+    doc.addPage();
+    y = 15;
+}
             doc.setFillColor(232, 245, 233);
             doc.roundedRect(8, y - 2, 194, 9, 2, 2, 'F');
             doc.setFontSize(11);
             doc.setTextColor(56, 142, 60);
-            doc.text(`Gasto por dietas (sin justificación): ${semanas} semanas x 15€ = ${importeDietas} €`, 12, y + 5);
+            doc.text(`Gasto por dietas (sin justificación): ${semanas} semanas x ${importeSemanal.toFixed(2)}€ = ${importeDietas} €`, 12, y + 5);
             y += 13;
 
             // Tabla de gastos de transporte
             if (transportRows.length > 0) {
+                if (y + 25 > doc.internal.pageSize.getHeight() - 15) {
+        doc.addPage();
+        y = 15;
+    }
                 doc.setFontSize(12);
                 doc.setTextColor(colorHeader);
                 doc.setFont("helvetica", "bold");
@@ -1007,23 +1160,10 @@
                 doc.text(transportHeaders[0], 10, y);
                 doc.text(transportHeaders[1], 55, y);
                 doc.text(transportHeaders[2], 120, y);
-                let tRowY = y + 6;
+                let tRowY = y + 7;
                 (formData.transportExpenses || []).forEach((exp, idx) => {
-                    if (idx % 2 === 0) {
-                        doc.setFillColor(249, 249, 249);
-                    } else {
-                        doc.setFillColor(224, 247, 250);
-                    }
-                    doc.rect(10 - 2, tRowY - 4, 40, 7, 'F');
-                    doc.rect(55 - 2, tRowY - 4, 60, 7, 'F');
-                    doc.rect(120 - 2, tRowY - 4, 40, 7, 'F');
-                    doc.setTextColor(44, 62, 80);
-                    doc.text(String(exp.date || ''), 10, tRowY, { maxWidth: 35 });
-                    doc.text(String(exp.concept || ''), 55, tRowY, { maxWidth: 55 });
-                    doc.text(String((parseFloat(exp.amount) || 0).toFixed(2)), 120, tRowY, { maxWidth: 35 });
-                    tRowY += 7;
-                    if (tRowY > 270) { doc.addPage(); tRowY = 15; }
-                });
+    tRowY = dibujarFilaGastoPDF(doc, tRowY, exp, idx);
+});
                 doc.setFillColor(178, 223, 219);
                 doc.rect(10 - 2, tRowY - 4, 110, 7, 'F');
                 doc.rect(120 - 2, tRowY - 4, 40, 7, 'F');
@@ -1037,6 +1177,10 @@
 
             // Tabla de gastos en dietas
             if (dietRows.length > 0) {
+                if (y + 25 > doc.internal.pageSize.getHeight() - 15) {
+    doc.addPage();
+    y = 15;
+}
                 doc.setFontSize(12);
                 doc.setTextColor(colorHeader);
                 doc.setFont("helvetica", "bold");
@@ -1051,23 +1195,10 @@
                 doc.text(dietHeaders[0], 10, y);
                 doc.text(dietHeaders[1], 55, y);
                 doc.text(dietHeaders[2], 120, y);
-                let dRowY = y + 6;
+                let dRowY = y + 7;
                 (formData.dietExpenses || []).forEach((exp, idx) => {
-                    if (idx % 2 === 0) {
-                        doc.setFillColor(249, 249, 249);
-                    } else {
-                        doc.setFillColor(224, 247, 250);
-                    }
-                    doc.rect(10 - 2, dRowY - 4, 40, 7, 'F');
-                    doc.rect(55 - 2, dRowY - 4, 60, 7, 'F');
-                    doc.rect(120 - 2, dRowY - 4, 40, 7, 'F');
-                    doc.setTextColor(44, 62, 80);
-                    doc.text(String(exp.date || ''), 10, dRowY, { maxWidth: 35 });
-                    doc.text(String(exp.concept || ''), 55, dRowY, { maxWidth: 55 });
-                    doc.text(String((parseFloat(exp.amount) || 0).toFixed(2)), 120, dRowY, { maxWidth: 35 });
-                    dRowY += 7;
-                    if (dRowY > 270) { doc.addPage(); dRowY = 15; }
-                });
+    dRowY = dibujarFilaGastoPDF(doc, dRowY, exp, idx);
+});
                 doc.setFillColor(178, 223, 219);
                 doc.rect(10 - 2, dRowY - 4, 110, 7, 'F');
                 doc.rect(120 - 2, dRowY - 4, 40, 7, 'F');
@@ -1080,6 +1211,12 @@
             }
 
             // Total de gastos antes de la firma
+            const alturaPagina = doc.internal.pageSize.getHeight();
+
+if (y + 65 > alturaPagina - 15) {
+    doc.addPage();
+    y = 15;
+}
             doc.setFontSize(13);
             doc.setTextColor(233, 30, 99);
             doc.setFont("helvetica", "bold");
