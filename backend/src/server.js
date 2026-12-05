@@ -1107,7 +1107,27 @@ function respondUserRpcError(res, error, context, responseField = 'message') {
     [responseField]: publicError.message
   });
 }
+function parseImporteSemanalAplicado(value) {
+  if (
+    (typeof value !== 'number' &&
+      typeof value !== 'string') ||
+    !/^\d+(?:\.\d{1,2})?$/.test(String(value))
+  ) {
+    throw new Error('Importe semanal aplicado no válido');
+  }
 
+  const importe = Number(value);
+
+  if (
+    !Number.isFinite(importe) ||
+    importe < 0 ||
+    importe > 99999999.99
+  ) {
+    throw new Error('Importe semanal aplicado fuera de rango');
+  }
+
+  return importe;
+}
 function formValidationError(message) {
   return Object.assign(new Error(message), { code: 'FORM_VALIDATION' });
 }
@@ -2875,7 +2895,195 @@ app.patch('/api/users/:username/readmit', requireRole(['lider', 'administrador']
     return respondUserRpcError(res, error, 'Error al readmitir');
   }
 });
+// ========== CONFIGURACIÓN ECONÓMICA ==========
 
+// Consultar los importes semanales de los voluntarios del club.
+app.get(
+  '/api/configuracion-economica',
+  requireRole(['lider']),
+  async (req, res) => {
+    try {
+      const requester = req.requester;
+
+      if (!requester?.username) {
+        return res.status(401).json({
+          message: 'Autenticación requerida'
+        });
+      }
+
+      if (
+        isSuperadmin(requester) ||
+        isReservedClubCode(requester.clubCode)
+      ) {
+        return res.status(403).json({
+          message: 'Acceso denegado'
+        });
+      }
+
+      const { year, month } = req.query;
+
+      if (
+        typeof year !== 'string' ||
+        typeof month !== 'string' ||
+        !/^\d{4}$/.test(year) ||
+        !/^\d{1,2}$/.test(month) ||
+        Number(year) < 2000 ||
+        Number(year) > 2100 ||
+        Number(month) < 0 ||
+        Number(month) > 11
+      ) {
+        return res.status(400).json({
+          message: 'El periodo seleccionado no es válido'
+        });
+      }
+
+      const { data, error } = await supabase.rpc(
+        'consultar_importes_semanales_seguro',
+        {
+          p_actor: requester.username,
+          p_year: Number(year),
+          p_month: Number(month)
+        }
+      );
+
+      if (error) {
+        return respondUserRpcError(
+          res,
+          error,
+          'Error consultando configuración económica'
+        );
+      }
+
+      if (
+        data?.success !== true ||
+        !Array.isArray(data.voluntarios)
+      ) {
+        logSafeError(
+          'Respuesta no válida de configuración económica',
+          { code: 'RPC_RESPONSE_INVALID' }
+        );
+
+        return res.status(500).json({
+          message: 'No se pudieron consultar los importes'
+        });
+      }
+
+      return res.json(data);
+
+    } catch (error) {
+      return respondUserRpcError(
+        res,
+        error,
+        'Error al consultar configuración económica'
+      );
+    }
+  }
+);
+
+// Modificar el importe semanal de un voluntario.
+app.patch(
+  '/api/configuracion-economica/:username',
+  requireRole(['lider']),
+  async (req, res) => {
+    try {
+      const requester = req.requester;
+      const { username } = req.params;
+
+      if (!requester?.username) {
+        return res.status(401).json({
+          message: 'Autenticación requerida'
+        });
+      }
+
+      if (
+        isSuperadmin(requester) ||
+        isReservedClubCode(requester.clubCode)
+      ) {
+        return res.status(403).json({
+          message: 'Acceso denegado'
+        });
+      }
+
+      const {
+        year,
+        month,
+        importe_semanal,
+        actualizar_pendientes = false
+      } = req.body || {};
+
+      if (
+        typeof username !== 'string' ||
+        !username.trim() ||
+        !Number.isInteger(year) ||
+        year < 2000 ||
+        year > 2100 ||
+        !Number.isInteger(month) ||
+        month < 0 ||
+        month > 11 ||
+        typeof importe_semanal !== 'number' ||
+        !Number.isFinite(importe_semanal) ||
+        importe_semanal < 0 ||
+        importe_semanal > 99999999.99 ||
+        !/^\d+(?:\.\d{1,2})?$/.test(
+          String(importe_semanal)
+        ) ||
+        typeof actualizar_pendientes !== 'boolean'
+      ) {
+        return res.status(400).json({
+          message: 'Los datos económicos no son válidos'
+        });
+      }
+
+      const { data, error } = await supabase.rpc(
+        'configurar_importe_semanal_seguro',
+        {
+          p_actor: requester.username,
+          p_username: username,
+          p_year: year,
+          p_month: month,
+          p_importe: importe_semanal,
+          p_actualizar_pendientes: actualizar_pendientes
+        }
+      );
+
+      if (error) {
+        return respondUserRpcError(
+          res,
+          error,
+          'Error modificando configuración económica'
+        );
+      }
+
+      if (
+        data?.success !== true ||
+        data.username !== username ||
+        !Number.isInteger(data.formularios_actualizados) ||
+        data.formularios_actualizados < 0
+      ) {
+        logSafeError(
+          'Respuesta no válida al modificar importe',
+          { code: 'RPC_RESPONSE_INVALID' }
+        );
+
+        return res.status(500).json({
+          message: 'No se pudo confirmar el cambio económico'
+        });
+      }
+
+      return res.json({
+        ...data,
+        message: 'Importe semanal actualizado correctamente'
+      });
+
+    } catch (error) {
+      return respondUserRpcError(
+        res,
+        error,
+        'Error al modificar configuración económica'
+      );
+    }
+  }
+);
 // ========== CLUBES ==========
 app.get('/api/clubs/me', requireAuthenticated, async (req, res) => {
   try {
@@ -4328,7 +4536,10 @@ justificanteCaducadoAt: gasto.justificante_caducado_at || null
         trainingAttendance: form.asistencia || 0,
         transportExpenses,
         dietExpenses,
-        weeksInMonth: form.semanas || 0,
+        weeksInMonth: form.semanas ?? 0,
+importeSemanalAplicado: parseImporteSemanalAplicado(
+  form.importe_semanal_aplicado
+),
         residenceAddress: form.residence_address || null,
         residenceKm: form.residence_km ?? null,
         direccionResidencia: form.residence_address || null,
@@ -4615,7 +4826,84 @@ app.patch('/api/formularios/historial/:id/revisar', requireAuthenticated, async 
     return res.status(500).json({ message: 'Error al revisar la correcci?n' });
   }
 });
+// Consultar el importe semanal aplicado o vigente
+app.get(
+  '/api/formularios/:username/importe-semanal',
+  requireAuthenticated,
+  requireSelfOrRole('username', ['lider', 'administrador']),
+  async (req, res) => {
+    try {
+      const requester = req.requester;
+      const targetUsername = req.params.username;
 
+      const year = parseFormInteger(req.query.year, 'year', {
+        min: 1,
+        max: 9999
+      });
+
+      const month = parseFormInteger(req.query.month, 'month', {
+        min: 0,
+        max: 11
+      });
+
+      const { data, error } = await supabase.rpc(
+        'consultar_importe_formulario_seguro',
+        {
+          p_actor: requester.username,
+          p_username: targetUsername,
+          p_year: year,
+          p_month: month
+        }
+      );
+
+      if (error) throw error;
+
+      if (
+        data?.success !== true ||
+        data.username !== targetUsername ||
+        data.year !== year ||
+        data.month !== month ||
+        typeof data.formulario_existente !== 'boolean'
+      ) {
+        throw new Error('Respuesta económica no válida');
+      }
+
+      const importe = parseImporteSemanalAplicado(
+        data.importe_semanal_aplicado
+      );
+
+      res.set('Cache-Control', 'no-store');
+
+      return res.json({
+        ...data,
+        importe_semanal_aplicado: importe,
+        importeSemanalAplicado: importe
+      });
+
+    } catch (error) {
+      if (
+        error?.code === 'FORM_VALIDATION' ||
+        error?.code === '22023'
+      ) {
+        return res.status(400).json({
+          message: 'Periodo no válido'
+        });
+      }
+
+      if (error?.code === '42501') {
+        return res.status(403).json({
+          message: 'Acceso denegado'
+        });
+      }
+
+      logSafeError('Error consultando importe semanal:', error);
+
+      return res.status(500).json({
+        message: 'Error al consultar el importe semanal'
+      });
+    }
+  }
+);
 app.get('/api/formularios/:username', requireAuthenticated, requireSelfOrRole('username', ['lider', 'administrador']), async (req, res) => {
   try {
     const requester = req.requester || getRequesterIdentity(req);
@@ -4714,7 +5002,10 @@ justificanteCaducadoAt: gasto.justificante_caducado_at || null
         trainingAttendance: form.asistencia || 0,
         transportExpenses,
         dietExpenses,
-        weeksInMonth: form.semanas || 4,
+        weeksInMonth: form.semanas ?? 4,
+importeSemanalAplicado: parseImporteSemanalAplicado(
+  form.importe_semanal_aplicado
+),
         residenceAddress: form.residence_address || null,
         residenceKm: form.residence_km ?? null,
         direccionResidencia: form.residence_address || null,
@@ -4990,14 +5281,19 @@ const datosAnteriores = existingForm
     }
 
     res.json({
-      message: 'Formulario guardado exitosamente',
-      formulario: data
-    });
+  message: 'Formulario guardado exitosamente',
+  formulario: {
+    ...data,
+    importeSemanalAplicado: parseImporteSemanalAplicado(
+      data.importe_semanal_aplicado
+    )
+  }
+});
   } catch (error) {
     if (error?.code === 'FORM_VALIDATION') {
       return res.status(400).json({ message: error.message });
     }
-    if (error?.code === '40001') {
+    if (error?.code === 'PT409' || error?.code === '40001') {
       logSafeError('Conflicto de versión al guardar formulario:', error);
       return res.status(409).json({
         message: 'El formulario cambió desde que lo abriste. Tus cambios no se han guardado; permanecen en pantalla para que puedas copiarlos antes de actualizar.',

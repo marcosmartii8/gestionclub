@@ -58,11 +58,23 @@ BEGIN
     )::integer - 1;
 
     INSERT INTO public.users (
-        username, password, role, club_code, active, left_at
-    )
-    VALUES (
-        v_username, v_hash, 'voluntario', v_club, TRUE, NULL
-    );
+    username,
+    password,
+    role,
+    club_code,
+    active,
+    left_at,
+    storage_key
+)
+VALUES (
+    v_username,
+    v_hash,
+    'voluntario',
+    v_club,
+    TRUE,
+    NULL,
+    v_username
+);
 
     INSERT INTO public.formularios (
         username,
@@ -202,7 +214,7 @@ BEGIN
             v_payload, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, v_username
         );
     EXCEPTION
-        WHEN SQLSTATE '40001' THEN
+        WHEN SQLSTATE 'PT409' OR SQLSTATE '40001' THEN
             v_conflict_seen := TRUE;
     END;
     IF NOT v_conflict_seen THEN
@@ -236,7 +248,7 @@ BEGIN
             v_payload, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, v_username
         );
     EXCEPTION
-        WHEN SQLSTATE '40001' THEN
+        WHEN SQLSTATE 'PT409' OR SQLSTATE '40001' THEN
             v_conflict_seen := TRUE;
     END;
     IF NOT v_conflict_seen THEN
@@ -269,16 +281,26 @@ BEGIN
             'Un guardado sin cambio de estado no conservó el completado';
     END IF;
 
-    v_payload := pg_catalog.jsonb_set(
+        v_payload := pg_catalog.jsonb_set(
         v_payload,
         '{month}',
         pg_catalog.to_jsonb((v_month + 1) % 12)
     );
+
+    v_payload := pg_catalog.jsonb_set(
+        v_payload,
+        '{year}',
+        pg_catalog.to_jsonb(
+            v_year + CASE WHEN v_month = 11 THEN 1 ELSE 0 END
+        )
+    );
+
     v_payload := pg_catalog.jsonb_set(
         v_payload,
         '{expected_updated_at}',
         'null'::jsonb
     );
+
     v_result := public.guardar_formulario_con_historial(
         v_payload, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, v_username
     );
@@ -295,7 +317,7 @@ BEGIN
             v_payload, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, v_username
         );
     EXCEPTION
-        WHEN SQLSTATE '40001' THEN
+        WHEN SQLSTATE 'PT409' OR SQLSTATE '40001' THEN
             v_conflict_seen := TRUE;
     END;
     IF NOT v_conflict_seen THEN
