@@ -115,6 +115,7 @@
       'editar_perfil.html': true,
       'registro.html': true,
       'visualizar_formularios.html': true,
+      'configuracion_economica.html': true,
       'hojas.html': true,
       'ver_gastos.html': true,
       'mi_perfil.html': true,
@@ -130,6 +131,7 @@
       'registro.html': ['lider'],
       'ver_usuarios.html': ['lider', 'administrador'],
       'visualizar_formularios.html': ['lider', 'administrador'],
+      'configuracion_economica.html': ['lider'],
       'hojas.html': ['lider'],
       'ver_gastos.html': ['lider', 'administrador'],
       'generar_hoja.html': ['lider']

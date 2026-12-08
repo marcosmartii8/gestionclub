@@ -40,7 +40,7 @@ if (userData) {
                     defaultLogo.style.display = 'block';
                 }
             }
-            
+
             if (userClub) {
                 welcomeMessage.textContent = userClub.club_name;
                 clubMessage.textContent = `Panel de gestión para el club ${userClub.club_name}.`;
@@ -65,28 +65,54 @@ if (userData) {
     const hojasButton = document.getElementById('hojas-button');
     const verGastosButton = document.getElementById('ver-gastos-button');
     const gestionButton = document.getElementById('gestion-button');
+    const configuracionEconomicaButton = document.getElementById(
+    'configuracion-economica-button'
+);
     const perfilButton = document.getElementById('perfil-button');
 
     perfilButton.onclick = () => {
         window.location.href = `editar_perfil.html?nombre=${encodeURIComponent(username)}`;
     };
 
+
     // Mostrar botones según rol
     if (userData.role === 'voluntario') {
-        // Solo mostrar Mi Perfil y Formulario Fin de Mes para voluntarios
         perfilButton.style.display = 'inline-block';
         formularioFinMesButton.style.display = 'inline-block';
+
         viewUsersButton.style.display = 'none';
         viewFormsButton.style.display = 'none';
         hojasButton.style.display = 'none';
         verGastosButton.style.display = 'none';
         gestionButton.style.display = 'none';
-    } else if (['lider','administrador'].includes(userData.role)) {
+        configuracionEconomicaButton.style.display = 'none';
+
+    } else if (['lider', 'administrador'].includes(userData.role)) {
+
         viewUsersButton.style.display = 'inline-block';
         viewFormsButton.style.display = 'inline-block';
-        viewUsersButton.onclick = () => window.location.href = `ver_usuarios.html?nombre=${encodeURIComponent(username)}`;
-        viewFormsButton.onclick = () => window.location.href = `visualizar_formularios.html?nombre=${encodeURIComponent(username)}`;
-        
+
+        viewUsersButton.onclick = () => {
+            window.location.href =
+                `ver_usuarios.html?nombre=${encodeURIComponent(username)}`;
+        };
+
+        viewFormsButton.onclick = () => {
+            window.location.href =
+                `visualizar_formularios.html?nombre=${encodeURIComponent(username)}`;
+        };
+
+        // Configuración económica exclusivamente para líderes
+        if (userData.role === 'lider') {
+            configuracionEconomicaButton.style.display = 'inline-block';
+
+            configuracionEconomicaButton.onclick = () => {
+                window.location.href = 'configuracion_economica.html';
+            };
+        } else {
+            configuracionEconomicaButton.style.display = 'none';
+        }
+
         if (userData.role === 'administrador') {
             hojasButton.style.display = 'none';
             formularioFinMesButton.style.display = 'none';
@@ -94,18 +120,24 @@ if (userData) {
             hojasButton.style.display = 'inline-block';
             formularioFinMesButton.style.display = 'inline-block';
         }
-        
+
         verGastosButton.style.display = 'inline-block';
-        verGastosButton.onclick = () => window.location.href = `ver_gastos.html?nombre=${encodeURIComponent(username)}`;
-        
-        // Botón Gestión solo para lider de 82801
+
+        verGastosButton.onclick = () => {
+            window.location.href =
+                `ver_gastos.html?nombre=${encodeURIComponent(username)}`;
+        };
+
+        // Botón Gestión solo para líder del club 82801
         if (userData.role === 'lider' && userData.clubCode === '82801') {
             gestionButton.style.display = 'inline-block';
+
             gestionButton.onclick = () => {
                 window.location.href = 'registro.html';
             };
         }
     }
+
 
     // Botón Hojas
     hojasButton.onclick = () => {

@@ -74,10 +74,10 @@ async function cargarGastos() {
             headers: getAuthHeaders()
         });
         const formularios = await response.json();
-        
+
         gastosPorUsuario = {};
         nombreCompletoPorUsuario = {};
-        
+
         // Procesar cada formulario
         for (const formData of formularios) {
             if (formData.clubCode === sessionClubCode) {
@@ -86,14 +86,35 @@ async function cargarGastos() {
                 // El backend ya devuelve el nombre completo junto con el formulario
                 const nombreCompleto = (formData.fullName || username || '').trim();
                 nombreCompletoPorUsuario[username] = nombreCompleto || username;
-                
+
                 let totalKm = 0;
                 (formData.matches || []).forEach(match => {
                     totalKm += ((parseFloat(match.km) || 0) * 2);
                 });
                 const importeKm = totalKm * 0.26;
                 const semanas = parseInt(formData.weeksInMonth) || 0;
-                const importeDietas = semanas * 15;
+                const valorImporte = formData.importeSemanalAplicado
+    ?? formData.importe_semanal_aplicado;
+
+if (
+    (typeof valorImporte !== 'number' &&
+     typeof valorImporte !== 'string') ||
+    !/^\d+(?:\.\d{1,2})?$/.test(String(valorImporte))
+) {
+    throw new Error('Importe semanal aplicado no válido');
+}
+
+const importeSemanal = Number(valorImporte);
+
+if (
+    !Number.isFinite(importeSemanal) ||
+    importeSemanal < 0 ||
+    importeSemanal > 99999999.99
+) {
+    throw new Error('Importe semanal aplicado fuera de rango');
+}
+
+const importeDietas = semanas * importeSemanal;
 
                 let totalGastoTransporte = 0;
                 (formData.transportExpenses || []).forEach(exp => {
@@ -129,7 +150,7 @@ async function cargarGastos() {
                 });
             }
         }
-        
+
         inicializarFiltros();
         renderTablaGastos();
     } catch (error) {
@@ -148,7 +169,7 @@ function inicializarFiltros() {
     // Limpiar opciones existentes
     filtroUsuario.innerHTML = '<option value="">Todos los usuarios</option>';
     filtroAnio.innerHTML = '<option value="">Todos los años</option>';
-    
+
     // Llenar select de usuarios únicos
     Object.keys(gastosPorUsuario).forEach(username => {
         const opt = document.createElement('option');
@@ -181,7 +202,7 @@ function renderTablaGastos() {
     let hayDatos = false;
 
     html = '<table><thead><tr><th>Usuario</th><th>Año</th><th>Mes</th><th>Total Desplazamientos (€)</th><th>Total Gasto Dietas (€)</th><th>Suma Transporte + Dietas (€)</th><th>Gasto Total (€)</th></tr></thead><tbody>';
-    
+
     Object.entries(gastosPorUsuario)
     .sort(([usuarioA], [usuarioB]) => {
         const nombreA = nombreCompletoPorUsuario[usuarioA] || usuarioA;
@@ -232,10 +253,10 @@ function exportarAExcel() {
     const usuarioSel = filtroUsuario.value;
     const mesSel = filtroMes.value;
     const anioSel = filtroAnio.value;
-    
+
     let datos = [];
     let totalSuma = 0;
-    
+
     // Recopilar datos para exportar
     Object.entries(gastosPorUsuario)
     .sort(([usuarioA], [usuarioB]) => {
@@ -251,11 +272,11 @@ function exportarAExcel() {
         forms.forEach(form => {
             if (mesSel !== "" && String(form.month) !== mesSel) return;
             if (anioSel !== "" && String(form.year) !== anioSel) return;
-            
+
             totalSuma += parseFloat(form.total);
-            const nombreMes = typeof form.month !== 'undefined' ? 
+            const nombreMes = typeof form.month !== 'undefined' ?
                 new Date(0, form.month).toLocaleString('es-ES', { month: 'long' }) : '';
-            
+
             datos.push({
                 'Usuario': form.fullName || nombreCompletoPorUsuario[username] || username,
                 'Año': form.year,
@@ -267,12 +288,12 @@ function exportarAExcel() {
             });
         });
     });
-    
+
     if (datos.length === 0) {
         notify('No hay datos para exportar con los filtros seleccionados.', 'info');
         return;
     }
-    
+
     // Agregar fila de total
     datos.push({
         'Usuario': 'TOTAL',
@@ -283,7 +304,7 @@ function exportarAExcel() {
         'Suma Transporte + Dietas (€)': '',
         'Gasto Total (€)': totalSuma.toFixed(2)
     });
-    
+
     // Generar archivo Excel usando HTML/XLSX
     generarExcelHTML(datos);
 }
@@ -386,10 +407,10 @@ function generarExcelHTML(datos) {
 function generarExcelCSV(datos) {
     // Obtener cabeceras
     const cabeceras = Object.keys(datos[0]);
-    
+
     // Crear contenido CSV con delimitador ; para mejor compatibilidad
     let csv = cabeceras.join(';') + '\n';
-    
+
     datos.forEach(row => {
         const valores = cabeceras.map(cabecera => {
             let valor = row[cabecera] || '';
@@ -403,20 +424,20 @@ function generarExcelCSV(datos) {
         });
         csv += valores.join(';') + '\n';
     });
-    
+
     // Agregar BOM para UTF-8 (Excel reconoce caracteres especiales)
     const bom = '\uFEFF';
     const blob = new Blob([bom + csv], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     const url = URL.createObjectURL(blob);
-    
+
     const hoy = new Date();
     const nombreArchivo = `Gastos_${hoy.toISOString().slice(0,10)}.csv`;
-    
+
     link.setAttribute('href', url);
     link.setAttribute('download', nombreArchivo);
     link.style.visibility = 'hidden';
-    
+
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

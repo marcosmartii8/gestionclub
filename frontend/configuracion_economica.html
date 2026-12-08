@@ -1,0 +1,144 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Configuración económica - GestDeVol</title>
+
+    <script src="js/deployment-config.js"></script>
+    <link rel="stylesheet" href="css/configuracion_economica.css">
+</head>
+
+<body>
+    <div class="background-shapes">
+        <div class="shape-1"></div>
+        <div class="shape-2"></div>
+    </div>
+
+    <main class="container">
+
+        <header class="page-header">
+            <button type="button" id="volver-button" class="back-button">
+                ← Volver
+            </button>
+
+            <div class="header-icon">€</div>
+
+            <h1>Configuración económica</h1>
+            <p>Gestiona los importes semanales de los voluntarios de tu club.</p>
+        </header>
+
+        <section class="filter-card">
+            <h2>Periodo de configuración</h2>
+
+            <div class="filter-grid">
+                <div class="form-group">
+                    <label for="year-select">Año</label>
+                    <select id="year-select"></select>
+                </div>
+
+                <div class="form-group">
+                    <label for="month-select">Mes</label>
+                    <select id="month-select"></select>
+                </div>
+            </div>
+
+            <button type="button" id="consultar-button" class="primary-button">
+                Consultar importes
+            </button>
+        </section>
+
+        <section class="volunteers-card">
+            <div class="section-heading">
+                <div>
+                    <h2>Importes de voluntarios</h2>
+                    <p>Selecciona un voluntario para modificar su importe.</p>
+                </div>
+
+                <span id="volunteer-count">0 voluntarios</span>
+            </div>
+
+            <div id="loading-message" class="message" hidden>
+                Cargando información...
+            </div>
+
+            <div id="error-message" class="message error-message" hidden></div>
+
+            <div id="success-message" class="message success-message" hidden></div>
+
+            <div class="table-container">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Voluntario</th>
+                            <th>Usuario</th>
+                            <th>Importe semanal</th>
+                            <th>Acción</th>
+                        </tr>
+                    </thead>
+
+                    <tbody id="volunteers-table-body">
+                        <tr>
+                            <td colspan="4">
+                                Selecciona un periodo para consultar los importes.
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="edit-card" id="edit-card" hidden>
+            <h2>Modificar importe semanal</h2>
+
+            <div class="selected-volunteer">
+                <span>Voluntario seleccionado</span>
+                <strong id="selected-volunteer-name">—</strong>
+            </div>
+
+            <div class="form-group">
+                <label for="importe-semanal">Nuevo importe semanal (€)</label>
+
+                <input
+                    type="number"
+                    id="importe-semanal"
+                    min="0"
+                    max="99999999.99"
+                    step="0.01"
+                    placeholder="0.00"
+                >
+            </div>
+
+            <label class="checkbox-container">
+                <input type="checkbox" id="actualizar-pendientes">
+
+                <span>
+                    Actualizar también los formularios pendientes
+                    de este voluntario para el periodo seleccionado.
+                </span>
+            </label>
+
+            <div class="form-actions">
+                <button type="button" id="cancelar-button" class="secondary-button">
+                    Cancelar
+                </button>
+
+                <button type="button" id="guardar-button" class="primary-button">
+                    Guardar configuración
+                </button>
+            </div>
+        </section>
+
+        <footer>
+            GestDeVol · Configuración económica
+        </footer>
+
+    </main>
+
+    <script src="js/club-themes.js"></script>
+    <script src="js/auth-utils.js"></script>
+    <script src="js/configuracion_economica.js"></script>
+</body>
+</html>

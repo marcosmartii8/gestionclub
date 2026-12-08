@@ -1096,6 +1096,7 @@ window.nextDietExpenseIndex = window.existingFilesData.diet.length;
                 document.body.insertAdjacentHTML('beforeend', modalHtml);
 
 // Inicializar el coste original del formulario
+window.importeSemanalFormulario = obtenerImporteSemanalAplicado(formData);
 window.costeOriginalFormulario = calcularCosteIndividual(formData);
 
 // Mostrar los importes al abrir el editor
@@ -1540,6 +1541,30 @@ async function initializePage() {
                 el.style.display = el.style.display === 'none' ? 'block' : 'none';
             }
         }
+        function obtenerImporteSemanalAplicado(formData) {
+    const valor = formData.importeSemanalAplicado
+        ?? formData.importe_semanal_aplicado;
+
+    if (
+        (typeof valor !== 'number' &&
+         typeof valor !== 'string') ||
+        !/^\d+(?:\.\d{1,2})?$/.test(String(valor))
+    ) {
+        throw new Error('Importe semanal aplicado no válido');
+    }
+
+    const importe = Number(valor);
+
+    if (
+        !Number.isFinite(importe) ||
+        importe < 0 ||
+        importe > 99999999.99
+    ) {
+        throw new Error('Importe semanal aplicado fuera de rango');
+    }
+
+    return importe;
+}
 function calcularCosteIndividual(formData) {
     const numero = valor => Number.parseFloat(valor) || 0;
 
@@ -1551,8 +1576,11 @@ function calcularCosteIndividual(formData) {
         numero(formData.residenceKm) * 2 *
         (Number.parseInt(formData.trainingAttendance, 10) || 0);
 
-    const dietasSemanales =
-        (Number.parseInt(formData.weeksInMonth, 10) || 0) * 15;
+    const importeSemanal = obtenerImporteSemanalAplicado(formData);
+
+const dietasSemanales =
+    (Number.parseInt(formData.weeksInMonth, 10) || 0) *
+    importeSemanal;
 
     const transporte = (formData.transportExpenses || []).reduce(
         (total, gasto) => total + numero(gasto.amount), 0
@@ -1587,7 +1615,8 @@ function actualizarResumenEconomico() {
         }));
 
     const datos = {
-        matches,
+    importeSemanalAplicado: window.importeSemanalFormulario,
+    matches,
         residenceKm: document.getElementById('edit-residenceKm')?.value || 0,
         trainingAttendance: document.getElementById('edit-trainingAttendance')?.value || 0,
         weeksInMonth: document.getElementById('edit-weeksInMonth')?.value || 0,
