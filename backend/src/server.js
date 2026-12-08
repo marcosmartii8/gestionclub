@@ -1601,7 +1601,7 @@ app.post('/api/push/check-owner', requireAuthenticated, async (req, res) => {
       )
     });
   } catch (error) {
-    console.error('Error comprobando propietario push:', error.message);
+    logSafeError('Error comprobando propietario push:', error);
     return res.status(500).json({
       message: 'No se pudo comprobar la suscripción'
     });
@@ -1635,7 +1635,7 @@ app.delete('/api/push/subscribe', requireAuthenticated, async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Error desactivando notificaciones:', error.message);
+    logSafeError('Error desactivando notificaciones:', error);
 
     return res.status(500).json({
       message: 'No se pudieron desactivar las notificaciones'
@@ -1687,7 +1687,7 @@ app.post('/api/push/revoke-device', requireAuthenticated, async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Error desvinculando dispositivo push:', error.message);
+    logSafeError('Error desvinculando dispositivo push:', error);
 
     return res.status(500).json({
       message: 'No se pudo desvincular el dispositivo'
@@ -1815,7 +1815,7 @@ if (registrado !== true) {
 });
 
   } catch (error) {
-    console.error('Error registrando suscripción push:', error.message);
+    logSafeError('Error registrando suscripción push:', error);
 
     return res.status(500).json({
       message: 'No se pudo registrar la suscripción'
@@ -1856,7 +1856,7 @@ app.get('/api/push/subscription', requireAuthenticated, async (req, res) => {
         });
 
     } catch (error) {
-        console.error('Error consultando suscripción push:', error);
+        logSafeError('Error consultando suscripción push:', error);
 
         return res.status(500).json({
             message: 'Error consultando las notificaciones'
@@ -1935,10 +1935,7 @@ app.post('/api/push/test', requireAuthenticated, async (req, res) => {
                         .eq('endpoint', item.endpoint);
                 }
 
-                console.error(
-                    'Error enviando notificación de prueba:',
-                    pushError.statusCode || pushError.message
-                );
+                logSafeError('Error enviando notificacion de prueba:', pushError);
             }
         }
 
@@ -1949,7 +1946,7 @@ app.post('/api/push/test', requireAuthenticated, async (req, res) => {
         });
 
     } catch (error) {
-        console.error('Error en prueba Web Push:', error.message);
+        logSafeError('Error en prueba Web Push:', error);
 
         return res.status(500).json({
             message: 'No se pudo realizar la prueba'
@@ -5723,14 +5720,11 @@ async function enviarPushRecordatorio(voluntario, dia) {
           .eq('endpoint', dispositivo.endpoint);
 
         if (deleteError) {
-          console.error('Error eliminando suscripción caducada:', deleteError);
+          logSafeError('Error eliminando suscripción caducada:', deleteError);
         }
       }
 
-      console.error(
-        'Error enviando recordatorio Push:',
-        errorPush.statusCode || errorPush.message
-      );
+      logSafeError('Error enviando recordatorio Push:', errorPush);
     }
   }
 
@@ -5875,10 +5869,7 @@ const pendientes = await obtenerVoluntariosPendientes(year, month);
 
     } catch (error) {
       resumen.fallidos++;
-      console.error(
-        `[Recordatorios] Error procesando ${voluntario.username}:`,
-        error.message
-      );
+      logSafeError('[Recordatorios] Error procesando voluntario:', error);
     }
   }
 
@@ -5932,7 +5923,7 @@ if (process.env.ENABLE_PUSH_REMINDERS === 'true') {
       await procesarRecordatorios(year, month, dia);
 
     } catch (error) {
-      console.error(
+      logSafeError(
         '[Recordatorios] Error en ejecución automática:',
         error
       );
@@ -5974,14 +5965,18 @@ async function recuperarRecordatoriosDelDia() {
   await procesarRecordatorios(year, month, dia);
 }
 // Limpieza diaria de justificantes a las 03:00.
-cron.schedule('0 3 * * *', async () => {
-  await runTicketCleanup();
-}, {
-  timezone: 'Europe/Madrid',
-  noOverlap: true
-});
+if (process.env.ENABLE_TICKET_CLEANUP !== 'false') {
+  cron.schedule('0 3 * * *', async () => {
+    await runTicketCleanup();
+  }, {
+    timezone: 'Europe/Madrid',
+    noOverlap: true
+  });
 
-console.log('[Caducidad] Programador diario activado');
+  console.log('[Caducidad] Programador diario activado');
+} else {
+  console.log('[Caducidad] Limpieza automática desactivada');
+}
 // Limpieza programada de escudos.
 if (process.env.ENABLE_SHIELD_CLEANUP === 'true') {
   cron.schedule('15 * * * *', async () => {
@@ -6008,5 +6003,7 @@ app.listen(PORT, '0.0.0.0', async () => {
     );
   }
 }
+  if (process.env.ENABLE_TICKET_CLEANUP !== 'false') {
   await runTicketCleanup();
+}
 });
