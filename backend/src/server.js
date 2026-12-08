@@ -1085,6 +1085,7 @@ function respondUserRpcError(res, error, context, responseField = 'message') {
     '22003': { status: 400, message: 'La solicitud no es válida' },
     '22007': { status: 400, message: 'La fecha del formulario no es válida' },
     '22008': { status: 400, message: 'La fecha del formulario no es válida' },
+    'PT409': { status: 409, message: 'Los datos han cambiado. Genera una nueva vista previa antes de confirmar la operación' },
     '40001': { status: 409, message: 'La operación entró en conflicto; inténtalo de nuevo' },
     '40P01': { status: 409, message: 'La operación entró en conflicto; inténtalo de nuevo' },
     '42501': { status: 403, message: 'No tienes permisos para realizar esta acción' },
@@ -2893,10 +2894,111 @@ app.patch('/api/users/:username/readmit', requireRole(['lider', 'administrador']
   }
 });
 // ========== CONFIGURACIÓN ECONÓMICA ==========
+// Validar los parámetros comunes de configuración económica masiva.
+function validateConfiguracionEconomicaMasiva(body) {
+  const {
+    usernames,
+    year_inicio,
+    month_inicio,
+    year_fin,
+    month_fin,
+    importe_semanal,
+    actualizar_pendientes,
+    actualizar_completados,
+    actualizar_configuracion
+  } = body || {};
 
-// Consultar los importes semanales de los voluntarios del club.
+  // Validar selección de voluntarios.
+  if (
+    !Array.isArray(usernames) ||
+    usernames.length === 0 ||
+    usernames.some(
+      username =>
+        typeof username !== 'string' ||
+        !username.trim()
+    ) ||
+    new Set(usernames).size !== usernames.length
+  ) {
+    return 'La selección de voluntarios no es válida';
+  }
+
+  // Validar periodo inicial.
+  if (
+    !Number.isInteger(year_inicio) ||
+    year_inicio < 2000 ||
+    year_inicio > 2100 ||
+    !Number.isInteger(month_inicio) ||
+    month_inicio < 0 ||
+    month_inicio > 11
+  ) {
+    return 'El periodo inicial no es válido';
+  }
+
+  // Validar que el periodo final esté completo.
+  if ((year_fin === null) !== (month_fin === null)) {
+    return 'El periodo final está incompleto';
+  }
+
+  // Validar periodo final, si existe.
+  if (year_fin !== null) {
+    if (
+      !Number.isInteger(year_fin) ||
+      year_fin < 2000 ||
+      year_fin > 2100 ||
+      !Number.isInteger(month_fin) ||
+      month_fin < 0 ||
+      month_fin > 11
+    ) {
+      return 'El periodo final no es válido';
+    }
+
+    if (
+      year_fin * 12 + month_fin <
+      year_inicio * 12 + month_inicio
+    ) {
+      return 'El periodo final es anterior al inicial';
+    }
+
+    if (year_fin === 2100 && month_fin === 11) {
+      return 'El periodo final no permite restaurar la configuración posterior';
+    }
+  }
+
+  // Validar importe semanal.
+  if (
+    typeof importe_semanal !== 'number' ||
+    !Number.isFinite(importe_semanal) ||
+    importe_semanal < 0 ||
+    importe_semanal > 99999999.99 ||
+    !/^\d+(?:\.\d{1,2})?$/.test(
+      String(importe_semanal)
+    )
+  ) {
+    return 'El importe semanal no es válido';
+  }
+
+  // Validar opciones de actualización.
+  if (
+    typeof actualizar_pendientes !== 'boolean' ||
+    typeof actualizar_completados !== 'boolean' ||
+    typeof actualizar_configuracion !== 'boolean'
+  ) {
+    return 'Las opciones de actualización no son válidas';
+  }
+
+  if (
+    !actualizar_pendientes &&
+    !actualizar_completados &&
+    !actualizar_configuracion
+  ) {
+    return 'Debes seleccionar al menos una opción de actualización';
+  }
+
+  return null;
+}
+// Consultar la configuración económica masiva del club.
 app.get(
-  '/api/configuracion-economica',
+  '/api/configuracion-economica/masiva',
   requireRole(['lider']),
   async (req, res) => {
     try {
@@ -2935,7 +3037,7 @@ app.get(
       }
 
       const { data, error } = await supabase.rpc(
-        'consultar_importes_semanales_seguro',
+        'consultar_configuracion_economica_masiva_seguro',
         {
           p_actor: requester.username,
           p_year: Number(year),
@@ -2947,21 +3049,41 @@ app.get(
         return respondUserRpcError(
           res,
           error,
-          'Error consultando configuración económica'
+          'Error consultando configuración económica masiva'
         );
       }
 
       if (
-        data?.success !== true ||
-        !Array.isArray(data.voluntarios)
-      ) {
+  data?.success !== true ||
+  data.club_code !== requester.clubCode ||
+  data.year !== Number(year) ||
+  data.month !== Number(month) ||
+  !Array.isArray(data.voluntarios) ||
+  data.voluntarios.some(voluntario =>
+    !voluntario ||
+    typeof voluntario.username !== 'string' ||
+    !voluntario.username.trim() ||
+    voluntario.year !== Number(year) ||
+    voluntario.month !== Number(month) ||
+    typeof voluntario.importe_semanal !== 'number' ||
+    !Number.isFinite(voluntario.importe_semanal) ||
+    voluntario.importe_semanal < 0 ||
+    voluntario.importe_semanal > 99999999.99 ||
+    !['sin_realizar', 'pendiente', 'completado'].includes(
+      voluntario.estado
+    )
+  ) ||
+  new Set(
+    data.voluntarios.map(voluntario => voluntario.username)
+  ).size !== data.voluntarios.length
+) {
         logSafeError(
-          'Respuesta no válida de configuración económica',
+          'Respuesta no válida de configuración económica masiva',
           { code: 'RPC_RESPONSE_INVALID' }
         );
 
         return res.status(500).json({
-          message: 'No se pudieron consultar los importes'
+          message: 'No se pudo consultar la configuración económica masiva'
         });
       }
 
@@ -2971,20 +3093,18 @@ app.get(
       return respondUserRpcError(
         res,
         error,
-        'Error al consultar configuración económica'
+        'Error al consultar configuración económica masiva'
       );
     }
   }
 );
-
-// Modificar el importe semanal de un voluntario.
-app.patch(
-  '/api/configuracion-economica/:username',
+// Generar una vista previa de la configuración económica masiva.
+app.post(
+  '/api/configuracion-economica/masiva/preview',
   requireRole(['lider']),
   async (req, res) => {
     try {
       const requester = req.requester;
-      const { username } = req.params;
 
       if (!requester?.username) {
         return res.status(401).json({
@@ -3001,45 +3121,43 @@ app.patch(
         });
       }
 
-      const {
-        year,
-        month,
-        importe_semanal,
-        actualizar_pendientes = false
-      } = req.body || {};
+      const validationError =
+        validateConfiguracionEconomicaMasiva(req.body);
 
-      if (
-        typeof username !== 'string' ||
-        !username.trim() ||
-        !Number.isInteger(year) ||
-        year < 2000 ||
-        year > 2100 ||
-        !Number.isInteger(month) ||
-        month < 0 ||
-        month > 11 ||
-        typeof importe_semanal !== 'number' ||
-        !Number.isFinite(importe_semanal) ||
-        importe_semanal < 0 ||
-        importe_semanal > 99999999.99 ||
-        !/^\d+(?:\.\d{1,2})?$/.test(
-          String(importe_semanal)
-        ) ||
-        typeof actualizar_pendientes !== 'boolean'
-      ) {
+      if (validationError) {
         return res.status(400).json({
-          message: 'Los datos económicos no son válidos'
+          message: validationError
         });
       }
 
+      const {
+        usernames,
+        year_inicio,
+        month_inicio,
+        year_fin,
+        month_fin,
+        importe_semanal,
+        actualizar_pendientes,
+        actualizar_completados,
+        actualizar_configuracion
+      } = req.body;
+
       const { data, error } = await supabase.rpc(
-        'configurar_importe_semanal_seguro',
+        'configurar_importes_masivos_seguro',
         {
           p_actor: requester.username,
-          p_username: username,
-          p_year: year,
-          p_month: month,
+          p_usernames: usernames,
+          p_year_inicio: year_inicio,
+          p_month_inicio: month_inicio,
+          p_year_fin: year_fin,
+          p_month_fin: month_fin,
           p_importe: importe_semanal,
-          p_actualizar_pendientes: actualizar_pendientes
+          p_actualizar_pendientes: actualizar_pendientes,
+          p_actualizar_completados: actualizar_completados,
+          p_actualizar_configuracion: actualizar_configuracion,
+          p_confirmar_completados: false,
+          p_huella_esperada: null,
+          p_solo_vista_previa: true
         }
       );
 
@@ -3047,36 +3165,232 @@ app.patch(
         return respondUserRpcError(
           res,
           error,
-          'Error modificando configuración económica'
+          'Error generando vista previa económica masiva'
         );
       }
 
       if (
         data?.success !== true ||
-        data.username !== username ||
-        !Number.isInteger(data.formularios_actualizados) ||
-        data.formularios_actualizados < 0
+        data.vista_previa !== true ||
+        typeof data.huella !== 'string' ||
+        !/^[0-9a-f]{64}$/.test(data.huella) ||
+        data.periodo_indefinido !== (year_fin === null) ||
+        data.actualizar_configuracion !== actualizar_configuracion ||
+        data.club_code !== requester.clubCode ||
+        data.year_inicio !== year_inicio ||
+        data.month_inicio !== month_inicio ||
+        data.year_fin !== year_fin ||
+        data.month_fin !== month_fin ||
+        data.importe_semanal !== importe_semanal ||
+        !Array.isArray(data.resultados) ||
+        data.voluntarios_seleccionados !== usernames.length ||
+        data.resultados.length !== usernames.length ||
+        !Number.isInteger(data.pendientes_afectados) ||
+        data.pendientes_afectados < 0 ||
+        !Number.isInteger(data.completados_afectados) ||
+        data.completados_afectados < 0 ||
+        !Number.isInteger(data.formularios_afectados) ||
+        data.formularios_afectados < 0 ||
+        data.formularios_afectados !== data.pendientes_afectados + data.completados_afectados ||
+        (!actualizar_pendientes && data.pendientes_afectados !== 0) ||
+        (!actualizar_completados && data.completados_afectados !== 0) ||
+        !Number.isInteger(data.configuraciones_posteriores_sustituidas) ||
+        data.configuraciones_posteriores_sustituidas < 0 ||
+        (data.sin_realizar !== null && (!Number.isInteger(data.sin_realizar) || data.sin_realizar < 0)) ||
+        data.resultados.some(resultado =>
+          !resultado ||
+          !usernames.includes(resultado.username) ||
+          resultado.importe_nuevo !== importe_semanal ||
+          !Number.isInteger(resultado.pendientes_afectados) ||
+          resultado.pendientes_afectados < 0 ||
+          !Number.isInteger(resultado.completados_afectados) ||
+          resultado.completados_afectados < 0 ||
+          !Array.isArray(resultado.configuraciones_posteriores_sustituidas)
+        ) ||
+        new Set(data.resultados.map(resultado => resultado.username)).size !== usernames.length ||
+        data.resultados.reduce((total, resultado) => total + resultado.pendientes_afectados, 0) !== data.pendientes_afectados ||
+        data.resultados.reduce((total, resultado) => total + resultado.completados_afectados, 0) !== data.completados_afectados ||
+        data.resultados.reduce((total, resultado) => total + resultado.configuraciones_posteriores_sustituidas.length, 0) !== data.configuraciones_posteriores_sustituidas
       ) {
         logSafeError(
-          'Respuesta no válida al modificar importe',
+          'Respuesta no válida de vista previa económica',
           { code: 'RPC_RESPONSE_INVALID' }
         );
 
         return res.status(500).json({
-          message: 'No se pudo confirmar el cambio económico'
+          message: 'No se pudo generar la vista previa'
+        });
+      }
+
+      return res.json(data);
+
+    } catch (error) {
+      return respondUserRpcError(
+        res,
+        error,
+        'Error al generar vista previa económica masiva'
+      );
+    }
+  }
+);
+// Confirmar y aplicar la configuración económica masiva.
+app.post(
+  '/api/configuracion-economica/masiva/confirmar',
+  requireRole(['lider']),
+  async (req, res) => {
+    try {
+      const requester = req.requester;
+
+      if (!requester?.username) {
+        return res.status(401).json({
+          message: 'Autenticación requerida'
+        });
+      }
+
+      if (
+        isSuperadmin(requester) ||
+        isReservedClubCode(requester.clubCode)
+      ) {
+        return res.status(403).json({
+          message: 'Acceso denegado'
+        });
+      }
+
+      const validationError =
+        validateConfiguracionEconomicaMasiva(req.body);
+
+      if (validationError) {
+        return res.status(400).json({
+          message: validationError
+        });
+      }
+
+      const {
+        usernames,
+        year_inicio,
+        month_inicio,
+        year_fin,
+        month_fin,
+        importe_semanal,
+        actualizar_pendientes,
+        actualizar_completados,
+        actualizar_configuracion,
+        confirmar_completados,
+        huella
+      } = req.body;
+
+      // Validar la huella obtenida en la vista previa.
+      if (
+        typeof huella !== 'string' ||
+        !/^[0-9a-f]{64}$/.test(huella)
+      ) {
+        return res.status(400).json({
+          message: 'Debes generar una vista previa antes de confirmar'
+        });
+      }
+
+      // Validar la confirmación de formularios completados.
+      if (typeof confirmar_completados !== 'boolean') {
+        return res.status(400).json({
+          message: 'La confirmación de completados no es válida'
+        });
+      }
+
+      if (
+        actualizar_completados &&
+        !confirmar_completados
+      ) {
+        return res.status(400).json({
+          message: 'Debes confirmar la modificación de formularios completados'
+        });
+      }
+
+      const { data, error } = await supabase.rpc(
+        'configurar_importes_masivos_seguro',
+        {
+          p_actor: requester.username,
+          p_usernames: usernames,
+          p_year_inicio: year_inicio,
+          p_month_inicio: month_inicio,
+          p_year_fin: year_fin,
+          p_month_fin: month_fin,
+          p_importe: importe_semanal,
+          p_actualizar_pendientes: actualizar_pendientes,
+          p_actualizar_completados: actualizar_completados,
+          p_actualizar_configuracion: actualizar_configuracion,
+          p_confirmar_completados: confirmar_completados,
+          p_huella_esperada: huella,
+          p_solo_vista_previa: false
+        }
+      );
+
+      if (error) {
+        return respondUserRpcError(
+          res,
+          error,
+          'Error confirmando configuración económica masiva'
+        );
+      }
+
+      if (
+        data?.success !== true ||
+        typeof data.operacion_id !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.operacion_id) ||
+        data.club_code !== requester.clubCode ||
+        data.year_inicio !== year_inicio ||
+        data.month_inicio !== month_inicio ||
+        data.year_fin !== year_fin ||
+        data.month_fin !== month_fin ||
+        data.importe_semanal !== importe_semanal ||
+        !Array.isArray(data.resultados) ||
+        data.voluntarios_seleccionados !== usernames.length ||
+        data.resultados.length !== usernames.length ||
+        !Number.isInteger(data.pendientes_actualizados) ||
+        data.pendientes_actualizados < 0 ||
+        !Number.isInteger(data.completados_actualizados) ||
+        data.completados_actualizados < 0 ||
+        !Number.isInteger(data.formularios_actualizados) ||
+        data.formularios_actualizados < 0 ||
+        data.formularios_actualizados !== data.pendientes_actualizados + data.completados_actualizados ||
+        (!actualizar_pendientes && data.pendientes_actualizados !== 0) ||
+        (!actualizar_completados && data.completados_actualizados !== 0) ||
+        data.resultados.some(resultado =>
+          !resultado ||
+          !usernames.includes(resultado.username) ||
+          resultado.importe_nuevo !== importe_semanal ||
+          !Number.isInteger(resultado.pendientes_actualizados) ||
+          resultado.pendientes_actualizados < 0 ||
+          !Number.isInteger(resultado.completados_actualizados) ||
+          resultado.completados_actualizados < 0 ||
+          typeof resultado.configuracion_modificada !== 'boolean' ||
+          (!actualizar_configuracion && resultado.configuracion_modificada) ||
+          !Number.isInteger(resultado.formularios_actualizados) ||
+          resultado.formularios_actualizados !== resultado.pendientes_actualizados + resultado.completados_actualizados
+        ) ||
+        new Set(data.resultados.map(resultado => resultado.username)).size !== usernames.length ||
+        data.resultados.reduce((total, resultado) => total + resultado.pendientes_actualizados, 0) !== data.pendientes_actualizados ||
+        data.resultados.reduce((total, resultado) => total + resultado.completados_actualizados, 0) !== data.completados_actualizados
+      ) {
+        logSafeError(
+          'Respuesta no válida de confirmación económica masiva',
+          { code: 'RPC_RESPONSE_INVALID' }
+        );
+
+        return res.status(500).json({
+          message: 'No se pudo verificar el resultado de la operación. Recarga los datos antes de volver a intentarlo'
         });
       }
 
       return res.json({
         ...data,
-        message: 'Importe semanal actualizado correctamente'
+        message: 'Configuración económica actualizada correctamente'
       });
 
     } catch (error) {
       return respondUserRpcError(
         res,
         error,
-        'Error al modificar configuración económica'
+        'Error al confirmar configuración económica masiva'
       );
     }
   }

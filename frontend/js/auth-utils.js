@@ -655,9 +655,13 @@
       return;
     }
 
-    if (document.getElementById('logout-button') || document.getElementById('global-logout-button')) {
-      return;
-    }
+    if (
+  document.getElementById('logout-button') ||
+  document.getElementById('global-logout-button') ||
+  document.querySelector('.btn-logout')
+) {
+  return;
+}
 
     var hasSession = !!(localStorage.getItem('accessToken') || localStorage.getItem('usuario'));
     if (!hasSession) {
@@ -668,10 +672,10 @@
     button.id = 'global-logout-button';
     button.type = 'button';
     button.textContent = 'Cerrar sesión';
-    button.style.position = 'fixed';
-    button.style.top = '18px';
-    button.style.right = '18px';
-    button.style.zIndex = '9999';
+    button.style.position = 'relative';
+button.style.display = 'block';
+button.style.margin = '0 0 16px auto';
+button.style.flexShrink = '0';
     button.style.padding = '10px 14px';
     button.style.border = 'none';
     button.style.borderRadius = '8px';
@@ -693,9 +697,30 @@
       });
     });
 
-    if (document.body) {
-      document.body.appendChild(button);
-    }
+    var container = document.querySelector(
+  'body > .container, ' +
+  'body > .form-container, ' +
+  'body > .profile-container, ' +
+  'body > .title-box'
+);
+
+if (container) {
+  var logoutBar = document.createElement('div');
+
+  logoutBar.id = 'global-logout-bar';
+  logoutBar.style.display = 'flex';
+  logoutBar.style.justifyContent = 'flex-end';
+  logoutBar.style.width = '100%';
+  logoutBar.style.marginBottom = '16px';
+  logoutBar.style.boxSizing = 'border-box';
+
+  button.style.margin = '0';
+
+  logoutBar.appendChild(button);
+  container.insertBefore(logoutBar, container.firstChild);
+} else if (document.body) {
+  document.body.insertBefore(button, document.body.firstChild);
+}
   }
 
   function initializeGlobalLogoutButton() {

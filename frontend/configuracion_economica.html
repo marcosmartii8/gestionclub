@@ -12,6 +12,7 @@
 </head>
 
 <body>
+
     <div class="background-shapes">
         <div class="shape-1"></div>
         <div class="shape-2"></div>
@@ -19,7 +20,12 @@
 
     <main class="container">
 
+        <!-- ==========================================
+             CABECERA
+             ========================================== -->
+
         <header class="page-header">
+
             <button type="button" id="volver-button" class="back-button">
                 ← Volver
             </button>
@@ -27,13 +33,29 @@
             <div class="header-icon">€</div>
 
             <h1>Configuración económica</h1>
-            <p>Gestiona los importes semanales de los voluntarios de tu club.</p>
+
+            <p>
+                Gestiona los importes semanales de los voluntarios
+                de tu club de forma individual o masiva.
+            </p>
+
         </header>
 
+        <!-- ==========================================
+             PASO 1: PERIODO DE CONSULTA
+             ========================================== -->
+
         <section class="filter-card">
-            <h2>Periodo de configuración</h2>
+
+            <h2>1. Periodo de consulta</h2>
+
+            <p class="section-description">
+                Selecciona el periodo para consultar los importes
+                semanales vigentes de los voluntarios.
+            </p>
 
             <div class="filter-grid">
+
                 <div class="form-group">
                     <label for="year-select">Año</label>
                     <select id="year-select"></select>
@@ -43,63 +65,220 @@
                     <label for="month-select">Mes</label>
                     <select id="month-select"></select>
                 </div>
+
             </div>
 
-            <button type="button" id="consultar-button" class="primary-button">
+            <button
+                type="button"
+                id="consultar-button"
+                class="primary-button"
+            >
                 Consultar importes
             </button>
+
         </section>
 
+        <!-- ==========================================
+             MENSAJES GENERALES
+             ========================================== -->
+
+        <div
+            id="loading-message"
+            class="message loading-message"
+            role="status"
+            aria-live="polite"
+            hidden
+        >
+            <span class="loading-spinner" aria-hidden="true"></span>
+            <span id="loading-text">Cargando información...</span>
+        </div>
+
+        <div
+            id="error-message"
+            class="message error-message"
+            role="alert"
+            hidden
+        ></div>
+
+        <div
+            id="success-message"
+            class="message success-message"
+            role="status"
+            aria-live="polite"
+            hidden
+        ></div>
+
+        <!-- ==========================================
+             PASO 2: SELECCIÓN DE VOLUNTARIOS
+             ========================================== -->
+
         <section class="volunteers-card">
+
             <div class="section-heading">
+
                 <div>
-                    <h2>Importes de voluntarios</h2>
-                    <p>Selecciona un voluntario para modificar su importe.</p>
+
+                    <h2>2. Seleccionar voluntarios</h2>
+
+                    <p>
+                        Selecciona uno, varios o todos los voluntarios
+                        a los que deseas aplicar el cambio económico.
+                    </p>
+
                 </div>
 
-                <span id="volunteer-count">0 voluntarios</span>
+                <span id="volunteer-count">
+                    0 voluntarios
+                </span>
+
             </div>
 
-            <div id="loading-message" class="message" hidden>
-                Cargando información...
+            <div class="selection-toolbar">
+
+                <div class="selection-actions">
+
+                    <label class="checkbox-container">
+
+                        <input
+                            type="checkbox"
+                            id="select-all-volunteers"
+                        >
+
+                        <span>Seleccionar todos</span>
+
+                    </label>
+
+                    <button
+                        type="button"
+                        id="clear-selection-button"
+                        class="secondary-button"
+                    >
+                        Limpiar selección
+                    </button>
+
+                </div>
+
+                <div class="volunteer-search">
+
+                    <label
+                        for="volunteer-search"
+                        class="sr-only"
+                    >
+                        Buscar voluntarios
+                    </label>
+
+                    <input
+                        type="search"
+                        id="volunteer-search"
+                        placeholder="Buscar por nombre o usuario..."
+                        autocomplete="off"
+                    >
+
+                </div>
+
+                <div class="selection-summary">
+
+                    <span
+                        id="selected-count"
+                        aria-live="polite"
+                    >
+                        0 seleccionados
+                    </span>
+
+                </div>
+
             </div>
-
-            <div id="error-message" class="message error-message" hidden></div>
-
-            <div id="success-message" class="message success-message" hidden></div>
 
             <div class="table-container">
+
                 <table>
+
                     <thead>
+
                         <tr>
-                            <th>Voluntario</th>
-                            <th>Usuario</th>
-                            <th>Importe semanal</th>
-                            <th>Acción</th>
+
+                            <th scope="col" class="checkbox-column">
+                                Selección
+                            </th>
+
+                            <th scope="col">
+                                Voluntario
+                            </th>
+
+                            <th scope="col">
+                                Usuario
+                            </th>
+
+                            <th scope="col" class="amount-column">
+                                Importe semanal
+                            </th>
+
                         </tr>
+
                     </thead>
 
                     <tbody id="volunteers-table-body">
+
                         <tr>
-                            <td colspan="4">
-                                Selecciona un periodo para consultar los importes.
+
+                            <td colspan="4" class="empty-state">
+
+                                Selecciona un periodo para consultar
+                                los importes.
+
                             </td>
+
                         </tr>
+
                     </tbody>
+
                 </table>
+
             </div>
+
+            <div class="form-actions">
+
+                <button
+                    type="button"
+                    id="configure-selected-button"
+                    class="primary-button"
+                    disabled
+                >
+                    Configurar seleccionados
+                </button>
+
+            </div>
+
         </section>
 
-        <section class="edit-card" id="edit-card" hidden>
-            <h2>Modificar importe semanal</h2>
+        <!-- ==========================================
+             PASO 3: CONFIGURACIÓN ECONÓMICA
+             ========================================== -->
 
-            <div class="selected-volunteer">
-                <span>Voluntario seleccionado</span>
-                <strong id="selected-volunteer-name">—</strong>
+        <section class="edit-card" id="edit-card" hidden>
+
+            <h2>3. Configurar nuevo importe</h2>
+
+            <div class="selected-volunteers">
+
+                <span>Voluntarios seleccionados</span>
+
+                <strong id="selected-volunteer-name">
+                    0 voluntarios
+                </strong>
+
+                <div
+                    id="selected-volunteers-list"
+                    class="selected-volunteers-list"
+                ></div>
+
             </div>
 
             <div class="form-group">
-                <label for="importe-semanal">Nuevo importe semanal (€)</label>
+
+                <label for="importe-semanal">
+                    Nuevo importe semanal (€)
+                </label>
 
                 <input
                     type="number"
@@ -109,30 +288,757 @@
                     step="0.01"
                     placeholder="0.00"
                 >
+
+                <span class="form-help">
+                    Introduce un importe igual o superior a cero,
+                    con un máximo de dos decimales.
+                </span>
+
             </div>
 
-            <label class="checkbox-container">
-                <input type="checkbox" id="actualizar-pendientes">
+            <hr class="section-divider">
 
-                <span>
-                    Actualizar también los formularios pendientes
-                    de este voluntario para el periodo seleccionado.
-                </span>
-            </label>
+            <h3>Periodo de aplicación</h3>
+
+            <p class="section-description">
+                Indica desde qué mes y hasta qué mes deseas aplicar
+                el nuevo importe semanal.
+            </p>
+
+            <div class="period-grid">
+
+                <!-- Periodo inicial -->
+
+                <div class="period-group">
+
+                    <h3>Desde</h3>
+
+                    <div class="filter-grid">
+
+                        <div class="form-group">
+
+                            <label for="year-start">
+                                Año inicial
+                            </label>
+
+                            <select id="year-start"></select>
+
+                        </div>
+
+                        <div class="form-group">
+
+                            <label for="month-start">
+                                Mes inicial
+                            </label>
+
+                            <select id="month-start"></select>
+
+                        </div>
+
+                    </div>
+
+                </div>
+
+                <!-- Periodo final -->
+
+                <div class="period-group" id="end-period-group">
+
+                    <h3>Hasta</h3>
+
+                    <div class="filter-grid">
+
+                        <div class="form-group">
+
+                            <label for="year-end">
+                                Año final
+                            </label>
+
+                            <select id="year-end"></select>
+
+                        </div>
+
+                        <div class="form-group">
+
+                            <label for="month-end">
+                                Mes final
+                            </label>
+
+                            <select id="month-end"></select>
+
+                        </div>
+
+                    </div>
+
+                </div>
+
+            </div>
+
+            <div class="indefinite-period">
+
+                <label class="checkbox-container">
+
+                    <input
+                        type="checkbox"
+                        id="periodo-indefinido"
+                    >
+
+                    <span>
+                        Aplicar el cambio indefinidamente,
+                        sin establecer una fecha final.
+                    </span>
+
+                </label>
+
+            </div>
+
+            <div class="info-box" id="period-information">
+
+                <strong>Información sobre el periodo</strong>
+
+                Si estableces una fecha final, la configuración
+                económica que corresponda al periodo posterior
+                se conservará o restaurará cuando se seleccione
+                actualizar la configuración económica.
+
+            </div>
+
+            <!-- ==========================================
+                 PASO 4: OPCIONES DE ACTUALIZACIÓN
+                 ========================================== -->
+
+            <hr class="section-divider">
+
+            <h2>4. ¿Qué quieres actualizar?</h2>
+
+            <p class="section-description">
+
+                Selecciona los elementos a los que deseas aplicar
+                el nuevo importe. Puedes combinar varias opciones.
+
+            </p>
+
+            <div class="update-options">
+
+                <!-- Configuración económica -->
+
+                <label class="update-option">
+
+                    <input
+                        type="checkbox"
+                        id="actualizar-configuracion"
+                        checked
+                    >
+
+                    <span class="option-content">
+
+                        <span class="option-title">
+                            Configuración económica
+                        </span>
+
+                        <span class="option-description">
+
+                            Establece el nuevo importe semanal
+                            para los periodos seleccionados y los
+                            formularios que todavía no se han creado.
+
+                        </span>
+
+                    </span>
+
+                </label>
+
+                <!-- Formularios pendientes -->
+
+                <label class="update-option">
+
+                    <input
+                        type="checkbox"
+                        id="actualizar-pendientes"
+                    >
+
+                    <span class="option-content">
+
+                        <span class="option-title">
+                            Formularios pendientes
+                        </span>
+
+                        <span class="option-description">
+
+                            Actualiza el importe semanal aplicado
+                            en los formularios existentes que todavía
+                            no se han completado.
+
+                        </span>
+
+                    </span>
+
+                </label>
+
+                <!-- Formularios completados -->
+
+                <label class="update-option completed-option">
+
+                    <input
+                        type="checkbox"
+                        id="actualizar-completados"
+                    >
+
+                    <span class="option-content">
+
+                        <span class="option-title">
+                            Formularios completados
+                        </span>
+
+                        <span class="option-description">
+
+                            Modifica el importe semanal aplicado
+                            en formularios que ya se han completado.
+                            Requiere una confirmación expresa.
+
+                        </span>
+
+                    </span>
+
+                </label>
+
+            </div>
+
+            <div
+                id="completed-warning"
+                class="warning-box"
+                hidden
+            >
+
+                <strong>
+                    Atención: modificación de formularios completados
+                </strong>
+
+                Esta opción puede modificar importes de formularios
+                ya completados. Los cambios quedarán registrados
+                en el historial de correcciones.
+
+            </div>
 
             <div class="form-actions">
-                <button type="button" id="cancelar-button" class="secondary-button">
+
+                <button
+                    type="button"
+                    id="cancelar-button"
+                    class="secondary-button"
+                >
                     Cancelar
                 </button>
 
-                <button type="button" id="guardar-button" class="primary-button">
-                    Guardar configuración
+                <button
+                    type="button"
+                    id="preview-button"
+                    class="primary-button"
+                >
+                    Generar vista previa
                 </button>
+
             </div>
+
         </section>
 
+        <!-- ==========================================
+             PASO 5: VISTA PREVIA
+             ========================================== -->
+
+        <section class="preview-card" id="preview-card" hidden>
+
+            <div class="preview-header">
+
+                <h2>5. Vista previa de los cambios</h2>
+
+                <span class="preview-label">
+                    Sin cambios aplicados
+                </span>
+
+            </div>
+
+            <p class="section-description">
+
+                Revisa los efectos de la operación antes de
+                confirmar los cambios económicos.
+
+            </p>
+
+            <div class="preview-period">
+
+                <strong>Periodo de aplicación:</strong>
+
+                <span id="preview-period">—</span>
+
+                <br>
+
+                <strong>Nuevo importe semanal:</strong>
+
+                <span id="preview-amount">—</span>
+
+            </div>
+
+            <div class="preview-grid">
+
+                <div class="stat-card">
+
+                    <span class="stat-label">
+                        Voluntarios seleccionados
+                    </span>
+
+                    <strong
+                        class="stat-value"
+                        id="preview-volunteers"
+                    >
+                        0
+                    </strong>
+
+                </div>
+
+                <div class="stat-card pending">
+
+                    <span class="stat-label">
+                        Formularios pendientes afectados
+                    </span>
+
+                    <strong
+                        class="stat-value"
+                        id="preview-pending"
+                    >
+                        0
+                    </strong>
+
+                </div>
+
+                <div class="stat-card completed">
+
+                    <span class="stat-label">
+                        Formularios completados afectados
+                    </span>
+
+                    <strong
+                        class="stat-value"
+                        id="preview-completed"
+                    >
+                        0
+                    </strong>
+
+                </div>
+
+                <div class="stat-card future">
+
+                    <span class="stat-label">
+                        Periodos sin formulario creado afectados
+                    </span>
+
+                    <strong
+                        class="stat-value"
+                        id="preview-not-created"
+                    >
+                        —
+                    </strong>
+
+                </div>
+
+                <div class="stat-card">
+
+                    <span class="stat-label">
+                        Configuraciones posteriores sustituidas
+                    </span>
+
+                    <strong
+                        class="stat-value"
+                        id="preview-configurations"
+                    >
+                        0
+                    </strong>
+
+                </div>
+
+                <div class="stat-card total">
+
+                    <span class="stat-label">
+                        Total de formularios afectados
+                    </span>
+
+                    <strong
+                        class="stat-value"
+                        id="preview-total"
+                    >
+                        0
+                    </strong>
+
+                </div>
+
+            </div>
+
+            <!-- Detalle por voluntario -->
+
+            <div class="preview-details">
+
+                <h3>Detalle por voluntario</h3>
+
+                <div class="table-container">
+
+                    <table class="preview-table">
+
+                        <thead>
+
+                            <tr>
+
+                                <th scope="col">Voluntario</th>
+
+                                <th scope="col">Importe vigente al inicio del periodo</th>
+
+                                <th scope="col">Nuevo importe solicitado</th>
+
+                                <th scope="col">Pendientes</th>
+
+                                <th scope="col">Completados</th>
+
+                                <th scope="col">Sin realizar</th>
+
+                                <th scope="col">
+                                    Configuraciones sustituidas
+                                </th>
+
+                            </tr>
+
+                        </thead>
+
+                        <tbody id="preview-table-body">
+
+                            <tr>
+
+                                <td colspan="7" class="empty-state">
+                                    No hay información disponible.
+                                </td>
+
+                            </tr>
+
+                        </tbody>
+                        <p class="form-help">
+    El importe vigente al inicio del periodo puede ser diferente
+    del importe aplicado a los formularios existentes.
+    El nuevo importe solicitado se aplicará según las opciones
+    de actualización seleccionadas.
+</p>
+                    </table>
+
+                </div>
+
+            </div>
+
+            <!-- Configuraciones programadas -->
+
+            <div
+                id="configuration-changes"
+                class="configuration-changes"
+                hidden
+            >
+
+                <h3>Configuraciones posteriores sustituidas</h3>
+
+                <p>
+
+                    Las siguientes configuraciones programadas
+                    cambiarán si confirmas la operación.
+
+                </p>
+
+                <ul id="configuration-changes-list"></ul>
+
+            </div>
+
+            <div
+                id="preview-expired"
+                class="preview-expired"
+                role="alert"
+                hidden
+            >
+
+                Los datos han cambiado o la vista previa ya no
+                corresponde a la configuración seleccionada.
+
+                Genera una nueva vista previa antes de confirmar.
+
+            </div>
+
+            <div class="form-actions">
+
+                <button
+                    type="button"
+                    id="edit-preview-button"
+                    class="secondary-button"
+                >
+                    Volver a editar
+                </button>
+
+                <button
+                    type="button"
+                    id="continue-confirmation-button"
+                    class="primary-button"
+                    disabled
+                >
+                    Continuar a confirmación
+                </button>
+
+            </div>
+
+        </section>
+
+        <!-- ==========================================
+             PASO 6: CONFIRMACIÓN
+             ========================================== -->
+
+        <section
+            class="confirmation-card"
+            id="confirmation-card"
+            hidden
+        >
+
+            <h2>6. Confirmar operación económica</h2>
+
+            <p class="section-description">
+
+                Comprueba que los datos son correctos antes
+                de aplicar definitivamente los cambios.
+
+            </p>
+
+            <div
+                id="confirmation-summary"
+                class="confirmation-summary"
+            ></div>
+
+            <div
+                id="confirmation-completed-container"
+                class="confirmation-required"
+                hidden
+            >
+
+                <strong>
+                    Confirmación obligatoria
+                </strong>
+
+                <p>
+
+                    Has seleccionado la modificación de formularios
+                    completados. Debes autorizar expresamente
+                    esta operación.
+
+                </p>
+
+                <label class="checkbox-container">
+
+                    <input
+                        type="checkbox"
+                        id="confirmar-completados"
+                    >
+
+                    <span>
+
+                        Confirmo que deseo modificar los importes
+                        de los formularios completados incluidos
+                        en esta operación.
+
+                    </span>
+
+                </label>
+
+            </div>
+
+            <div class="warning-box">
+
+                <strong>Importante</strong>
+
+                Al confirmar, se aplicarán los cambios económicos
+                correspondientes a las opciones seleccionadas.
+                Las modificaciones efectivas quedarán registradas
+                en el historial.
+
+            </div>
+
+            <div class="form-actions">
+
+                <button
+                    type="button"
+                    id="cancel-confirmation-button"
+                    class="secondary-button"
+                >
+                    Volver a vista previa
+                </button>
+
+                <button
+                    type="button"
+                    id="guardar-button"
+                    class="confirm-button"
+                    disabled
+                >
+                    Confirmar y aplicar cambios
+                </button>
+
+            </div>
+
+        </section>
+
+        <!-- ==========================================
+             RESULTADO DE LA OPERACIÓN
+             ========================================== -->
+
+        <section class="result-card" id="result-card" hidden>
+
+            <div class="result-heading">
+
+                <div class="result-icon" aria-hidden="true">✓</div>
+
+                <div>
+
+                    <h2>Operación completada</h2>
+
+                    <p>
+                        La operación económica se ha procesado correctamente.
+                    </p>
+
+                </div>
+
+            </div>
+
+            <div class="result-grid">
+
+                <div class="stat-card">
+
+                    <span class="stat-label">
+                        Voluntarios procesados
+                    </span>
+
+                    <strong
+                        id="result-volunteers"
+                        class="stat-value"
+                    >
+                        0
+                    </strong>
+
+                </div>
+
+                <div class="stat-card pending">
+
+                    <span class="stat-label">
+                        Pendientes actualizados
+                    </span>
+
+                    <strong
+                        id="result-pending"
+                        class="stat-value"
+                    >
+                        0
+                    </strong>
+
+                </div>
+
+                <div class="stat-card completed">
+
+                    <span class="stat-label">
+                        Completados actualizados
+                    </span>
+
+                    <strong
+                        id="result-completed"
+                        class="stat-value"
+                    >
+                        0
+                    </strong>
+
+                </div>
+
+                <div class="stat-card total">
+
+                    <span class="stat-label">
+                        Total de formularios actualizados
+                    </span>
+
+                    <strong
+                        id="result-total"
+                        class="stat-value"
+                    >
+                        0
+                    </strong>
+
+                </div>
+
+            </div>
+
+            <div class="preview-details">
+
+                <h3>Resultado por voluntario</h3>
+
+                <div class="table-container">
+
+                    <table class="preview-table">
+
+                        <thead>
+
+                            <tr>
+
+                                <th scope="col">Voluntario</th>
+
+                                <th scope="col">Importe vigente al inicio del periodo</th>
+
+                                <th scope="col">Nuevo importe solicitado</th>
+
+                                <th scope="col">Configuración modificada</th>
+
+                                <th scope="col">Pendientes actualizados</th>
+
+                                <th scope="col">Completados actualizados</th>
+
+                            </tr>
+
+                        </thead>
+
+                        <tbody id="result-table-body"></tbody>
+                        <p class="form-help">
+    El importe vigente al inicio del periodo puede ser diferente
+    del importe aplicado a los formularios existentes.
+    El nuevo importe solicitado se aplicará según las opciones
+    de actualización seleccionadas.
+</p>
+                    </table>
+
+                </div>
+
+            </div>
+
+            <p class="operation-reference">
+
+                Referencia de operación:
+
+                <span id="operation-id">—</span>
+
+            </p>
+
+            <div class="form-actions">
+
+                <button
+                    type="button"
+                    id="new-operation-button"
+                    class="primary-button"
+                >
+                    Realizar nueva configuración
+                </button>
+
+            </div>
+
+        </section>
+
+        <!-- ==========================================
+             PIE DE PÁGINA
+             ========================================== -->
+
         <footer>
+
             GestDeVol · Configuración económica
+
         </footer>
 
     </main>
@@ -140,5 +1046,6 @@
     <script src="js/club-themes.js"></script>
     <script src="js/auth-utils.js"></script>
     <script src="js/configuracion_economica.js"></script>
+
 </body>
 </html>
