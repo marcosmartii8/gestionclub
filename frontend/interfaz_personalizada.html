@@ -3,78 +3,109 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Interfaz Personalizada - GestDeVol</title>
-    <link rel="stylesheet" href="css/interfaz_personalizada.css">
+    <meta name="theme-color" content="#004d40">
+    <title>Inicio - GestDeVol</title>
+    <link rel="stylesheet" href="css/interfaz_personalizada.css?v=20261216panel">
     <script src="js/deployment-config.js"></script>
 </head>
 <body>
-    <div class="background-shapes">
-        <div class="shape-1"></div>
-        <div class="shape-2"></div>
-    </div>
-
-    <div class="container">
-        <div class="header-section">
-            <div class="logo-badge">
-                <svg width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <circle cx="24" cy="24" r="22" fill="#26a69a" opacity="0.2"/>
-                    <path d="M24 10L30 18H18L24 10Z" fill="#004d40"/>
-                    <path d="M18 22H30L26 32H22L18 22Z" fill="#26a69a"/>
-                </svg>
-
-                <img
-                    id="club-shield"
-                    class="club-shield"
-                    alt="Escudo del club"
-                    style="display: none;"
-                >
+    <header class="topbar">
+        <div class="topbar-inner">
+            <div class="brand" aria-label="GestDeVol">
+                <img src="aseets/icon-192.png" width="40" height="40" alt="">
+                <span>Gest<span class="brand-accent">DeVol</span></span>
             </div>
-            <div class="title" id="welcome-message">Bienvenido</div>
-            <div id="club-message" class="club-message"></div>
+            <div class="account-actions">
+                <a class="account-link" id="perfil-button" hidden><span class="account-avatar" id="account-avatar" aria-hidden="true"></span><span class="account-name" id="account-name"></span><span class="profile-label">Mi perfil</span></a>
+                <button class="logout-button" id="logout-button" type="button">Cerrar sesión</button>
+            </div>
         </div>
-
-        <div class="button-container">
-    <button class="button" id="perfil-button">Mi Perfil</button>
-
-    <button class="button" id="view-users-button" style="display: none;">
-        Ver Usuarios
-    </button>
-
-    <button class="button" id="view-forms-button" style="display: none;">
-        Ver Formularios
-    </button>
-
-    <button class="button" id="formulario-fin-mes-button" style="display: none;">
-        Formulario Fin de Mes
-    </button>
-
-    <button class="button" id="hojas-button" style="display: none;">
-        Hojas
-    </button>
-
-    <button class="button" id="ver-gastos-button" style="display: none;">
-        Ver Gastos
-    </button>
-
-    <button class="button" id="gestion-button" style="display: none;">
-        Gestión
-    </button>
-
-    <button class="button" id="configuracion-economica-button" style="display: none;">
-        Configuración económica
-    </button>
-
-    <button class="button" id="firmas-autorizadas-button" style="display: none;">
-        Firmas autorizadas
-    </button>
-</div>
-
-        <button class="logout-button" id="logout-button">🚪 Cerrar Sesión</button>
-        <div class="footer">© 2026 GestDeVol. Todos los derechos reservados.</div>
-    </div>
-
-    <script src="js/club-themes.js"></script>
+    </header>
+    <main class="dashboard">
+        <section class="club-hero" aria-labelledby="welcome-message">
+            <div class="club-identity">
+                <div class="club-emblem">
+                    <img id="club-shield" alt="Escudo del club" hidden>
+                    <span id="club-fallback" class="club-initials" aria-hidden="true">GD</span>
+                </div>
+                <div class="club-heading">
+                    <p class="hero-label" id="panel-label">Inicio</p>
+                    <h1 id="welcome-message">GestDeVol</h1>
+                    <p id="club-message" class="club-message"></p>
+                </div>
+            </div>
+        </section>
+        <p id="dashboard-status" class="dashboard-status" role="status" aria-live="polite" hidden></p>
+        <div class="dashboard-content" id="dashboard-content" hidden>
+            <div class="section-title">
+                <h2 id="areas-heading">Áreas de gestión</h2>
+            </div>
+            <div class="areas" id="areas">
+                <section class="area area-volunteer" id="area-personal" aria-labelledby="personal-heading" hidden>
+                    <h3 id="personal-heading">Mi actividad</h3>
+                    <div class="area-links">
+                        <a class="tile" id="formulario-fin-mes-button" hidden>
+                            <span class="tile-icon icon-form" aria-hidden="true"></span>
+                            <span class="tile-copy"><span class="tile-title">Formulario fin de mes</span><span class="tile-description">Registra tus actividades, desplazamientos y gastos.</span></span>
+                            <span class="tile-arrow" aria-hidden="true">→</span>
+                        </a>
+                    </div>
+                </section>
+                <section class="area area-people" id="area-voluntariado" aria-labelledby="voluntariado-heading" hidden>
+                    <h3 id="voluntariado-heading">Voluntariado</h3>
+                    <div class="area-links">
+                        <a class="tile" id="view-users-button" hidden>
+                            <span class="tile-icon icon-people" aria-hidden="true"></span>
+                            <span class="tile-copy"><span class="tile-title">Usuarios</span><span class="tile-description">Consulta y gestiona los miembros del club.</span></span>
+                            <span class="tile-arrow" aria-hidden="true">→</span>
+                        </a>
+                        <a class="tile" id="view-forms-button" hidden>
+                            <span class="tile-icon icon-form" aria-hidden="true"></span>
+                            <span class="tile-copy"><span class="tile-title">Formularios</span><span class="tile-description">Consulta los formularios mensuales del voluntariado.</span></span>
+                            <span class="tile-arrow" aria-hidden="true">→</span>
+                        </a>
+                    </div>
+                </section>
+                <section class="area area-finance" id="area-economia" aria-labelledby="economia-heading" hidden>
+                    <h3 id="economia-heading">Economía y documentos</h3>
+                    <div class="area-links">
+                        <a class="tile" id="ver-gastos-button" hidden>
+                            <span class="tile-icon icon-wallet" aria-hidden="true"></span>
+                            <span class="tile-copy"><span class="tile-title">Gastos</span><span class="tile-description">Consulta y filtra los gastos registrados.</span></span>
+                            <span class="tile-arrow" aria-hidden="true">→</span>
+                        </a>
+                        <a class="tile" id="hojas-button" hidden>
+                            <span class="tile-icon icon-sheet" aria-hidden="true"></span>
+                            <span class="tile-copy"><span class="tile-title">Hojas de gastos</span><span class="tile-description">Genera y descarga los documentos PDF.</span></span>
+                            <span class="tile-arrow" aria-hidden="true">→</span>
+                        </a>
+                    </div>
+                </section>
+                <section class="area area-settings" id="area-configuracion" aria-labelledby="configuracion-heading" hidden>
+                    <h3 id="configuracion-heading">Administración del club</h3>
+                    <div class="area-links">
+                        <a class="tile" id="configuracion-economica-button" hidden>
+                            <span class="tile-icon icon-sliders" aria-hidden="true"></span>
+                            <span class="tile-copy"><span class="tile-title">Configuración económica</span><span class="tile-description">Configura los importes semanales aplicables.</span></span>
+                            <span class="tile-arrow" aria-hidden="true">→</span>
+                        </a>
+                        <a class="tile" id="firmas-autorizadas-button" hidden>
+                            <span class="tile-icon icon-pen" aria-hidden="true"></span>
+                            <span class="tile-copy"><span class="tile-title">Firmas autorizadas</span><span class="tile-description">Gestiona la autorización del presidente.</span></span>
+                            <span class="tile-arrow" aria-hidden="true">→</span>
+                        </a>
+                        <a class="tile" id="gestion-button" hidden>
+                            <span class="tile-icon icon-add" aria-hidden="true"></span>
+                            <span class="tile-copy"><span class="tile-title">Gestión</span><span class="tile-description">Accede a las funciones de registro de usuarios.</span></span>
+                            <span class="tile-arrow" aria-hidden="true">→</span>
+                        </a>
+                    </div>
+                </section>
+            </div>
+        </div>
+        <footer class="footer">© GestDeVol 2026</footer>
+    </main>
     <script src="js/auth-utils.js?v=20261216firmas"></script>
-    <script src="js/interfaz_personalizada.js?v=20261216firmas"></script>
+    <script src="js/interfaz_personalizada.js?v=20261216panel"></script>
 </body>
 </html>

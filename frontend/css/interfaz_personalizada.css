@@ -1,378 +1,117 @@
-* {
-    box-sizing: border-box;
+:root {
+    color-scheme: light;
+    --primary: #004d40;
+    --secondary: #1b5e20;
+    --accent: #26a69a;
+    --hero-text: #fff;
+    --ink: #172f2a;
+    --muted: #58706a;
+    --border: #dce7e2;
+    --page: #f3f6f4;
 }
-
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body {
-    font-family: 'Roboto', sans-serif;
-    background: linear-gradient(135deg, #004d40 0%, #1b5e20 50%, #00695c 100%);
-    color: #333;
     min-height: 100vh;
     margin: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 20px;
-    position: relative;
-    overflow-x: hidden;
+    background: var(--page);
+    color: var(--ink);
+    font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif;
+    -webkit-font-smoothing: antialiased;
 }
-
-/* Background animated shapes */
-.background-shapes {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    z-index: 0;
-    pointer-events: none;
+button, a { -webkit-tap-highlight-color: transparent; }
+button { font: inherit; }
+a { color: inherit; text-decoration: none; }
+a:focus-visible, button:focus-visible { outline: 3px solid #087c71; outline-offset: 4px; }
+.topbar { background: #fff; border-bottom: 1px solid var(--border); }
+.topbar-inner {
+    max-width: 1240px; margin: auto; padding: 18px 34px;
+    display: flex; justify-content: space-between; align-items: center; gap: 20px;
 }
-
-.shape-1 {
-    position: absolute;
-    width: 400px;
-    height: 400px;
-    background: rgba(38, 166, 154, 0.08);
-    border-radius: 50%;
-    top: -100px;
-    right: -100px;
-    animation: float 8s ease-in-out infinite;
+.brand { display: flex; align-items: center; gap: 10px; font-size: 1.38rem; font-weight: 780; letter-spacing: -.05em; white-space: nowrap; }
+.brand img { display: block; border-radius: 9px; }
+.brand-accent { color: #0c7d61; }
+.account-actions { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.account-link { display: flex; align-items: center; gap: 9px; padding: 3px 8px; border-radius: 9px; min-width: 0; }
+.account-link:hover { background: #f0f6f2; }
+.account-avatar { display: grid; place-items: center; flex: 0 0 35px; width: 35px; height: 35px; background: #e5f1ed; border-radius: 50%; color: #12594b; font-size: .79rem; font-weight: 750; }
+.account-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .88rem; font-weight: 650; }
+.profile-label { color: #45675e; font-size: .8rem; white-space: nowrap; }
+.logout-button { border: 1px solid #d6dfdb; border-radius: 9px; background: #fff; color: #314a42; cursor: pointer; padding: 10px 13px; white-space: nowrap; font-size: .84rem; font-weight: 650; min-height: 44px; }
+.logout-button:hover { color: #a52c2c; border-color: #e4b7b7; background: #fff6f6; }
+.dashboard { max-width: 1240px; padding: 32px 34px 20px; margin: auto; }
+.club-hero {
+    position: relative; overflow: hidden; border-radius: 20px; padding: 35px 36px;
+    color: var(--hero-text); background: linear-gradient(118deg,var(--primary),var(--secondary));
+    min-height: 156px; display: flex; align-items: center;
+    box-shadow: 0 10px 25px rgba(13,57,38,.10);
 }
-
-.shape-2 {
-    position: absolute;
-    width: 300px;
-    height: 300px;
-    background: rgba(26, 35, 126, 0.06);
-    border-radius: 50%;
-    bottom: -50px;
-    left: -50px;
-    animation: float 6s ease-in-out infinite reverse;
+.club-hero::before, .club-hero::after { content: ''; pointer-events: none; position: absolute; border: 1px solid rgba(255,255,255,.19); border-radius: 50%; width: 260px; height: 260px; right: -20px; top: -95px; }
+.club-hero::after { width: 320px; height: 320px; top: -125px; right: -50px; }
+.club-identity { position: relative; z-index: 1; display: flex; align-items: center; gap: 22px; min-width: 0; }
+.club-emblem { width: 82px; height: 82px; border-radius: 17px; flex: 0 0 82px; padding: 10px; background: #fff; display: grid; place-items: center; box-shadow: 0 5px 16px #0001; }
+.club-emblem img { width: 100%; height: 100%; max-height: 62px; object-fit: contain; }
+.club-initials { font-weight: 780; font-size: 1.65rem; letter-spacing: -.05em; color: var(--primary); }
+.club-heading { min-width: 0; }
+.hero-label { margin: 0 0 5px; font-size: .81rem; font-weight: 600; }
+h1 { margin: 0; line-height: 1.15; font-size: clamp(1.7rem,3vw,2.4rem); letter-spacing: -.04em; font-weight: 750; overflow-wrap: anywhere; }
+.club-message { margin: 8px 0 0; font-size: .9rem; font-weight: 500; overflow-wrap: anywhere; }
+.dashboard-status { margin: 16px 0 0; border: 1px solid #e8d9b7; background: #fffaed; border-radius: 9px; padding: 12px 15px; color: #71511b; font-size: .9rem; }
+.section-title { margin: 30px 0 17px; }
+.section-title h2 { margin: 0; font-size: 1.23rem; font-weight: 720; letter-spacing: -.025em; }
+.areas { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 300px),1fr)); gap: 17px; align-items: start; }
+.area { background: #fff; border: 1px solid var(--border); border-radius: 15px; padding: 20px 19px 15px; box-shadow: 0 3px 12px #22433507; min-width: 0; }
+.area h3 { margin: 0 0 15px; font-size: .91rem; font-weight: 750; padding-left: 11px; border-left: 3px solid var(--group); line-height: 1.4; }
+.area-people, .area-volunteer { --group: #087c71; --icon-bg: #e6f4f1; --icon-fg: #087065; }
+.area-finance { --group: #b37b24; --icon-bg: #fcf1db; --icon-fg: #94620f; }
+.area-settings { --group: #536ba3; --icon-bg: #edf0f9; --icon-fg: #4b6095; }
+.area-links { display: grid; gap: 9px; }
+.tile { display: grid; grid-template-columns: 46px minmax(0,1fr) 17px; align-items: center; gap: 12px; min-height: 98px; border: 1px solid #e1e9e4; border-radius: 11px; padding: 12px 11px; transition: background .15s,border-color .15s,box-shadow .15s,transform .15s; }
+.tile:hover { border-color: var(--group); background: #fafcfb; box-shadow: 0 4px 11px #23423710; transform: translateY(-1px); }
+.tile-copy { display: flex; flex-direction: column; min-width: 0; gap: 4px; }
+.tile-title { font-size: .95rem; line-height: 1.35; font-weight: 700; overflow-wrap: anywhere; }
+.tile-description { font-size: .82rem; line-height: 1.44; color: var(--muted); overflow-wrap: anywhere; }
+.tile-arrow { color: var(--icon-fg); font-weight: 700; font-size: 1.15rem; }
+.tile-icon { position: relative; width: 46px; height: 46px; display: block; border-radius: 12px; background: var(--icon-bg); color: var(--icon-fg); }
+.tile-icon::before, .tile-icon::after { content: ''; position: absolute; box-sizing: border-box; }
+.icon-people::before { width: 11px; height: 11px; border: 2px solid currentColor; border-radius: 50%; left: 12px; top: 10px; box-shadow: 11px 1px 0 -2px var(--icon-bg), 11px 1px 0 0 currentColor; }
+.icon-people::after { width: 25px; height: 12px; left: 10px; bottom: 10px; border: 2px solid currentColor; border-bottom: 0; border-radius: 10px 10px 0 0; }
+.icon-form::before, .icon-sheet::before { width: 21px; height: 26px; border: 2px solid currentColor; border-radius: 3px; left: 13px; top: 10px; }
+.icon-form::after, .icon-sheet::after { width: 11px; height: 2px; left: 18px; top: 17px; background: currentColor; box-shadow: 0 6px currentColor,0 12px currentColor; border-radius: 2px; }
+.icon-sheet::before { box-shadow: -4px 4px 0 -2px var(--icon-bg), -5px 5px 0 -1px currentColor; }
+.icon-wallet::before { width: 26px; height: 21px; top: 13px; left: 10px; border: 2px solid currentColor; border-radius: 4px; }
+.icon-wallet::after { width: 12px; height: 8px; right: 8px; top: 20px; border: 2px solid currentColor; background: var(--icon-bg); border-radius: 4px; }
+.icon-sliders::before { width: 26px; height: 2px; background: currentColor; left: 10px; top: 14px; box-shadow: 0 9px currentColor,0 18px currentColor; }
+.icon-sliders::after { width: 7px; height: 7px; left: 17px; top: 11px; border-radius: 50%; background: currentColor; box-shadow: 11px 9px currentColor,-4px 18px currentColor; }
+.icon-pen::before { width: 7px; height: 25px; top: 9px; left: 23px; border: 2px solid currentColor; border-radius: 3px 3px 7px 7px; transform: rotate(38deg); }
+.icon-pen::after { width: 25px; height: 2px; background: currentColor; bottom: 9px; left: 11px; border-radius: 2px; }
+.icon-add::before { width: 25px; height: 25px; left: 11px; top: 11px; border: 2px solid currentColor; border-radius: 6px; }
+.icon-add::after { width: 13px; height: 13px; left: 17px; top: 17px; background: linear-gradient(currentColor,currentColor) center/2px 100% no-repeat, linear-gradient(currentColor,currentColor) center/100% 2px no-repeat; }
+.footer { padding: 33px 0 10px; font-size: .78rem; color: #62776d; text-align: center; }
+@media (min-width: 900px) { .area-volunteer { max-width: 570px; } }
+@media (max-width: 650px) {
+    .topbar-inner { padding: 12px 16px; gap: 10px; flex-wrap: wrap; }
+    .brand { font-size: 1.18rem; gap: 7px; }
+    .brand img { width: 32px; height: 32px; }
+    .account-actions { gap: 6px; justify-content: flex-end; }
+    .account-name { display: none; }
+    .account-avatar { display: none; }
+    .account-link { padding: 9px 5px; min-height: 44px; }
+    .profile-label, .logout-button { font-size: .77rem; }
+    .logout-button { padding: 8px 10px; }
+    .dashboard { padding: 20px 15px; }
+    .club-hero { padding: 24px 18px; min-height: 130px; border-radius: 15px; }
+    .club-identity { gap: 13px; }
+    .club-emblem { width: 59px; height: 59px; flex-basis: 59px; border-radius: 12px; padding: 7px; }
+    .club-emblem img { max-height: 45px; }
+    .club-initials { font-size: 1.3rem; }
+    .hero-label { font-size: .74rem; }
+    h1 { font-size: 1.5rem; }
+    .club-message { font-size: .82rem; }
+    .section-title { margin: 24px 0 13px; }
+    .areas { gap: 13px; }
+    .area { padding: 17px 13px 13px; }
+    .tile { min-height: 82px; }
+    .footer { padding-top: 22px; }
 }
-
-@keyframes float {
-    0%, 100% { transform: translateY(0px); }
-    50% { transform: translateY(30px); }
-}
-
-@keyframes slideInDown {
-    from {
-        opacity: 0;
-        transform: translateY(-40px);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
-
-@keyframes slideInUp {
-    from {
-        opacity: 0;
-        transform: translateY(30px);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
-
-.container {
-    position: relative;
-    z-index: 1;
-    width: 95vw;
-    max-width: 900px;
-    background: rgba(255, 255, 255, 0.99);
-    border-radius: 22px;
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
-    padding: 48px 40px 36px 40px;
-    text-align: center;
-    margin: 0 auto;
-    animation: slideInDown 0.8s ease-out;
-    backdrop-filter: blur(10px);
-}
-
-.header-section {
-    margin-bottom: 32px;
-    animation: slideInDown 0.8s ease-out 0.1s both;
-}
-
-.logo-badge {
-    width: 90px;
-    height: 90px;
-    margin: 0 auto 20px;
-    background: linear-gradient(135deg, #e8f5e9 0%, #f1f8e9 100%);
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    box-shadow: 0 8px 24px rgba(38, 166, 154, 0.2);
-    border: 3px solid #c8e6c9;
-}
-
-.title {
-    font-size: 2.5rem;
-    font-weight: 800;
-    margin: 0 0 8px 0;
-    color: #004d40;
-    letter-spacing: 1px;
-}
-
-.club-message {
-    margin: 0 0 16px 0;
-    font-size: 1.1rem;
-    color: #388e3c;
-    font-weight: 600;
-    letter-spacing: 0.3px;
-    line-height: 1.4;
-}
-
-.button-container {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 16px;
-    margin-top: 32px;
-    animation: slideInUp 0.8s ease-out 0.2s both;
-}
-
-.button {
-    padding: 18px 28px;
-    font-size: 1.05rem;
-    font-weight: 700;
-    color: #fff;
-    background: linear-gradient(135deg, #26a69a 0%, #00897b 100%);
-    border: none;
-    border-radius: 14px;
-    cursor: pointer;
-    transition: all 0.3s ease;
-    box-shadow: 0 4px 15px rgba(38, 166, 154, 0.3);
-    position: relative;
-    overflow: hidden;
-    letter-spacing: 0.3px;
-    min-height: 56px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.button::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 0;
-    height: 0;
-    background: rgba(255, 255, 255, 0.3);
-    border-radius: 50%;
-    transform: translate(-50%, -50%);
-    transition: width 0.6s, height 0.6s;
-}
-
-.button:hover::before {
-    width: 300px;
-    height: 300px;
-}
-
-.button:hover {
-    transform: translateY(-4px);
-    box-shadow: 0 8px 25px rgba(38, 166, 154, 0.4);
-}
-
-.button:active {
-    transform: translateY(-1px);
-}
-
-.logout-button {
-    margin-top: 32px;
-    padding: 14px 32px;
-    font-size: 1rem;
-    font-weight: 700;
-    color: #fff;
-    background: linear-gradient(135deg, #e74c3c, #c0392b);
-    border: none;
-    border-radius: 12px;
-    cursor: pointer;
-    transition: all 0.3s ease;
-    box-shadow: 0 4px 15px rgba(231, 76, 60, 0.3);
-    position: relative;
-    overflow: hidden;
-    letter-spacing: 0.3px;
-    animation: slideInUp 0.8s ease-out 0.3s both;
-}
-
-.logout-button::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 0;
-    height: 0;
-    background: rgba(255, 255, 255, 0.2);
-    border-radius: 50%;
-    transform: translate(-50%, -50%);
-    transition: width 0.6s, height 0.6s;
-}
-
-.logout-button:hover::before {
-    width: 300px;
-    height: 300px;
-}
-
-.logout-button:hover {
-    transform: translateY(-3px);
-    box-shadow: 0 8px 25px rgba(231, 76, 60, 0.4);
-}
-
-.logout-button:active {
-    transform: translateY(-1px);
-}
-
-.footer {
-    margin-top: 32px;
-    font-size: 0.9rem;
-    color: #888;
-    letter-spacing: 0.4px;
-    animation: slideInUp 0.8s ease-out 0.4s both;
-}
-
-/* Responsive para tablets */
-@media (max-width: 768px) {
-    body {
-        justify-content: flex-start;
-        padding: 16px 12px;
-    }
-
-    .container {
-        padding: 32px 24px;
-        width: min(94vw, 560px);
-        border-radius: 18px;
-        max-height: calc(100vh - 32px);
-        overflow-y: auto;
-    }
-
-    .header-section {
-        margin-bottom: 24px;
-    }
-
-    .logo-badge {
-        width: 75px;
-        height: 75px;
-        margin: 0 auto 16px;
-    }
-    
-    .title {
-        font-size: 2rem;
-        margin-bottom: 6px;
-    }
-    
-    .club-message {
-        font-size: 1rem;
-        margin-bottom: 12px;
-    }
-    
-    .button-container {
-        grid-template-columns: 1fr;
-        gap: 12px;
-        margin-top: 20px;
-    }
-    
-    .button {
-        font-size: 1rem;
-        padding: 14px 20px;
-        border-radius: 12px;
-        min-height: 48px;
-    }
-    
-    .logout-button {
-        font-size: 0.95rem;
-        padding: 12px 20px;
-        margin-top: 20px;
-        min-height: 44px;
-    }
-    
-    .footer {
-        font-size: 0.82rem;
-        margin-top: 20px;
-    }
-}
-
-/* Responsive para móviles */
-@media (max-width: 480px) {
-    body {
-        padding: 12px 8px;
-    }
-    
-    .container {
-        padding: 24px 18px;
-        width: 95vw;
-        border-radius: 16px;
-        box-shadow: 0 8px 25px rgba(0, 0, 0, 0.2);
-        max-height: calc(100vh - 24px);
-    }
-
-    .header-section {
-        margin-bottom: 20px;
-    }
-
-    .logo-badge {
-        width: 65px;
-        height: 65px;
-        margin: 0 auto 14px;
-    }
-    
-    .title {
-        font-size: 1.6rem;
-        margin-bottom: 4px;
-        letter-spacing: 0.5px;
-    }
-    
-    .club-message {
-        font-size: 0.9rem;
-        margin-bottom: 10px;
-    }
-    
-    .button-container {
-        grid-template-columns: 1fr;
-        gap: 10px;
-        margin-top: 16px;
-    }
-    
-    .button {
-        font-size: 0.95rem;
-        padding: 12px 16px;
-        border-radius: 10px;
-        min-height: 44px;
-        box-shadow: 0 3px 10px rgba(38, 166, 154, 0.25);
-    }
-    
-    .button:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 4px 15px rgba(38, 166, 154, 0.35);
-    }
-    
-    .logout-button {
-        font-size: 0.9rem;
-        padding: 11px 16px;
-        margin-top: 16px;
-        min-height: 42px;
-        border-radius: 10px;
-    }
-    
-    .footer {
-        font-size: 0.75rem;
-        margin-top: 16px;
-        line-height: 1.4;
-    }
-}
-.club-shield {
-    width: 100px;
-    height: 100px;
-    object-fit: contain;
-    display: block;
-}
-
-.logo-badge:has(.club-shield[style*="display: block"]) {
-    background: transparent;
-    border: none;
-    box-shadow: none;
-}
+@media (prefers-reduced-motion: reduce) { .tile { transition: none; } .tile:hover { transform: none; } }
