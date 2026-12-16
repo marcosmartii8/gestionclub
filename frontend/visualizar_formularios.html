@@ -5,25 +5,29 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Visualizar Formularios</title>
     <link rel="stylesheet" href="css/visualizar_formularios.css?v=20261202a">
+    <link rel="stylesheet" href="css/gestdevol-pages.css?v=20261216b">
     <script src="js/deployment-config.js"></script>
 </head>
-<body>
-    <div class="background-shapes">
-        <div class="shape-1"></div>
-        <div class="shape-2"></div>
-    </div>
+<body class="gd-page gd-forms-list">
+    <header class="gd-topbar">
+        <nav class="gd-topbar-inner" aria-label="Navegación principal">
+            <a class="gd-brand" href="interfaz_personalizada.html" data-gd-home aria-label="Inicio de GestDeVol">
+                <img src="aseets/icon-192.png" alt="" width="42" height="42">
+                <span>Gest<span class="gd-brand-accent">DeVol</span></span>
+            </a>
+            <div class="gd-topbar-actions">
+                <span id="gd-club-name" class="gd-club-name"></span>
+                <a class="gd-nav-button" href="interfaz_personalizada.html" data-gd-home>← Inicio</a>
+                <button id="logout-button" class="gd-nav-button" type="button">Cerrar sesión</button>
+            </div>
+        </nav>
+    </header>
+
 
     <div class="container">
-        <div class="header-section">
-            <div class="logo-badge">
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#004d40" width="44" height="44">
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6z"/>
-                    <line x1="16" y1="13" x2="8" y2="13" stroke="#004d40" stroke-width="2"/>
-                    <line x1="16" y1="17" x2="8" y2="17" stroke="#004d40" stroke-width="2"/>
-                    <line x1="10" y1="9" x2="8" y2="9" stroke="#004d40" stroke-width="2"/>
-                </svg>
-            </div>
-            <h1 class="title">📋 Formularios</h1>
+        <div class="header-section gd-page-heading">
+            <div class="gd-heading-context">Voluntariado</div>
+            <h1 class="title">Formularios del club</h1>
         </div>
 
         <div class="tracker-toggle-wrap">
@@ -100,7 +104,7 @@
         </div>
 
         <div class="filters-section">
-            <h3>🔍 Filtros de Búsqueda</h3>
+            <h3>Filtrar formularios</h3>
             <div class="filter-group">
                 <div class="filter-item">
                     <label for="filter-year">📅 Año:</label>
@@ -134,7 +138,7 @@
                 </div>
             </div>
             <button class="button-filter" onclick="loadForms()">
-                🔍 Filtrar
+                Buscar formularios
             </button>
 
 <button
@@ -193,11 +197,11 @@
 
 
 
-        <button class="button-back" onclick="goBack()">← Volver</button>
+
     </div>
     <script src="js/auth-utils.js?v=20260723a"></script>
     <script src="js/supabase-client.js?v=20260904b"></script>
-    <script src="js/club-themes.js?v=20260723a"></script>
     <script src="js/visualizar_formularios.js?v=20261202b"></script>
+    <script src="js/gestdevol-pages.js?v=20261216b"></script>
 </body>
 </html>

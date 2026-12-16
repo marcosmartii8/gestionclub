@@ -5,28 +5,36 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Ver Usuarios - GestDeVol</title>
     <link rel="stylesheet" href="css/ver_usuarios.css?v=20260810a">
+    <link rel="stylesheet" href="css/gestdevol-pages.css?v=20261216b">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.4.0/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.13/jspdf.plugin.autotable.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/shim.min.js"></script>
     <script src="js/deployment-config.js?v=20260810a"></script>
 </head>
-<body>
-    <div class="background-shapes">
-        <div class="shape-1"></div>
-        <div class="shape-2"></div>
-    </div>
+<body class="gd-page gd-users">
+    <header class="gd-topbar">
+        <nav class="gd-topbar-inner" aria-label="Navegación principal">
+            <a class="gd-brand" href="interfaz_personalizada.html" data-gd-home aria-label="Inicio de GestDeVol">
+                <img src="aseets/icon-192.png" alt="" width="42" height="42">
+                <span>Gest<span class="gd-brand-accent">DeVol</span></span>
+            </a>
+            <div class="gd-topbar-actions">
+                <span id="gd-club-name" class="gd-club-name"></span>
+                <a class="gd-nav-button" href="interfaz_personalizada.html" data-gd-home>← Inicio</a>
+                <button id="logout-button" class="gd-nav-button" type="button">Cerrar sesión</button>
+            </div>
+        </nav>
+    </header>
+
 
     <div class="container">
-        <div class="header-section">
-            <div class="logo-badge">
-                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z" fill="#26a69a"/>
-                </svg>
-            </div>
-            <h1 class="title">👥 Usuarios Registrados</h1>
+        <div class="header-section gd-page-heading">
+            <div class="gd-heading-context">Voluntariado</div>
+            <h1 class="title">Usuarios registrados</h1>
+            <button class="button-export" onclick="exportToExcel()">Exportar a Excel</button>
         </div>
-        
+
         <!-- Filtros -->
         <div class="filter-container">
             <label for="user-filter">Filtrar por:</label>
@@ -40,11 +48,27 @@
                 type="text"
                 id="user-search"
                 class="filter-search"
-                placeholder="Buscar por nombre completo..."
+                placeholder="Buscar por nombre completo…" aria-label="Buscar por nombre completo"
                 oninput="searchUsers(this.value)"
             >
         </div>
-        
+
+        <div class="gd-mobile-sort">
+            <label for="gd-sort-users">Ordenar por</label>
+            <select id="gd-sort-users">
+                <option value="0">Usuario</option>
+                <option value="1">Nombre completo</option>
+                <option value="2">Email</option>
+                <option value="3">DNI</option>
+                <option value="4">Teléfono</option>
+                <option value="5">Dirección</option>
+                <option value="6">Km</option>
+                <option value="7">Club</option>
+                <option value="8">Rol</option>
+            </select>
+            <button type="button" class="gd-nav-button" onclick="sortTable(Number(document.getElementById('gd-sort-users').value))">Ordenar ↕</button>
+        </div>
+
         <div class="table-container">
             <table id="user-table">
                 <thead>
@@ -67,10 +91,7 @@
             </table>
         </div>
 
-        <div class="button-group">
-            <button class="button-back" onclick="redirectToPersonalizedInterface()">← Atrás</button>
-            <button class="button-export" onclick="exportToExcel()">📊 Exportar a Excel</button>
-        </div>
+
     </div>
 
     <!-- Modal para editar usuario y contraseña -->
@@ -103,9 +124,8 @@
             </form>
         </div>
     </div>
-
-    <script src="js/club-themes.js?v=20260810a"></script>
     <script src="js/auth-utils.js?v=20260810a"></script>
     <script src="js/ver_usuarios.js?v=20261202a"></script>
+    <script src="js/gestdevol-pages.js?v=20261216b"></script>
 </body>
 </html>

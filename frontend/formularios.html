@@ -5,12 +5,26 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Formulario - GestDeVol</title>
     <link rel="stylesheet" href="css/formularios.css?v=20260731c">
+    <link rel="stylesheet" href="css/gestdevol-pages.css?v=20261216b">
     <script src="js/deployment-config.js"></script>
 </head>
-<body>
+<body class="gd-page gd-personal">
+    <header class="gd-topbar">
+        <nav class="gd-topbar-inner" aria-label="Navegación principal">
+            <a class="gd-brand" href="interfaz_personalizada.html" data-gd-home aria-label="Inicio de GestDeVol">
+                <img src="aseets/icon-192.png" alt="" width="42" height="42">
+                <span>Gest<span class="gd-brand-accent">DeVol</span></span>
+            </a>
+            <div class="gd-topbar-actions">
+                <span id="gd-club-name" class="gd-club-name"></span>
+                <a class="gd-nav-button" href="interfaz_personalizada.html" data-gd-home>← Inicio</a>
+                <button id="logout-button" class="gd-nav-button" type="button">Cerrar sesión</button>
+            </div>
+        </nav>
+    </header>
     <div class="form-container">
-        <h2 id="user-title">Formulario Mensual</h2>
-        <button class="button-create" onclick="toggleForm()">✏️ Crear Nuevo Formulario</button>
+        <div class="gd-page-heading"><div class="gd-heading-context">Mi actividad</div><h1>Mis formularios</h1><p id="user-title">Formulario mensual</p></div>
+        <button class="button-create" onclick="toggleForm()">Crear nuevo formulario</button>
         
         <div class="table-wrapper">
             <table class="data-table" id="dataTable">
@@ -31,15 +45,6 @@
             </table>
         </div>
     </div>
-
-    <button class="button-back" onclick="redirectToPersonalizedInterface()">
-        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width: 20px; height: 20px; margin-right: 8px;">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
-        </svg>
-        Volver
-    </button>
-
-    <script src="js/club-themes.js?v=20260724d"></script>
     <script src="js/auth-utils.js?v=20260724d"></script>
     <script src="js/supabase-client.js?v=20260904b"></script>
     <script src="js/formularios.js?v=20260904c"></script>
@@ -166,5 +171,6 @@
         }
     });
     </script>
+    <script src="js/gestdevol-pages.js?v=20261216b"></script>
 </body>
 </html>

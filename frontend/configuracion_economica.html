@@ -9,14 +9,25 @@
 
     <script src="js/deployment-config.js"></script>
     <link rel="stylesheet" href="css/configuracion_economica.css">
+    <link rel="stylesheet" href="css/gestdevol-pages.css?v=20261216b">
 </head>
 
-<body>
+<body class="gd-page gd-economy">
+    <header class="gd-topbar">
+        <nav class="gd-topbar-inner" aria-label="Navegación principal">
+            <a class="gd-brand" href="interfaz_personalizada.html" data-gd-home aria-label="Inicio de GestDeVol">
+                <img src="aseets/icon-192.png" alt="" width="42" height="42">
+                <span>Gest<span class="gd-brand-accent">DeVol</span></span>
+            </a>
+            <div class="gd-topbar-actions">
+                <span id="gd-club-name" class="gd-club-name"></span>
+                <button type="button" class="gd-nav-button" id="volver-button">← Volver</button>
+                <button type="button" id="logout-button" class="gd-nav-button">Cerrar sesión</button>
+            </div>
+        </nav>
+    </header>
 
-    <div class="background-shapes">
-        <div class="shape-1"></div>
-        <div class="shape-2"></div>
-    </div>
+
 
     <main class="container">
 
@@ -24,17 +35,16 @@
              CABECERA
              ========================================== -->
 
-        <header class="page-header">
+        <header class="page-header gd-page-heading">
+            <div class="gd-heading-context">Administración del club</div>
 
-            <button type="button" id="volver-button" class="back-button">
-                ← Volver
-            </button>
 
-            <div class="header-icon">€</div>
+
+
 
             <h1>Configuración económica</h1>
 
-            <p>
+            <p class="gd-heading-description">
                 Gestiona los importes semanales de los voluntarios
                 de tu club de forma individual o masiva.
             </p>
@@ -1035,17 +1045,12 @@
              PIE DE PÁGINA
              ========================================== -->
 
-        <footer>
 
-            GestDeVol · Configuración económica
-
-        </footer>
 
     </main>
-
-    <script src="js/club-themes.js"></script>
     <script src="js/auth-utils.js"></script>
     <script src="js/configuracion_economica.js"></script>
 
+    <script src="js/gestdevol-pages.js?v=20261216b"></script>
 </body>
 </html>

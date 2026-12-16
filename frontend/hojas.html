@@ -5,30 +5,36 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Hojas - GestDeVol</title>
     <link rel="stylesheet" href="css/hojas.css?v=20261216firmas">
+    <link rel="stylesheet" href="css/gestdevol-pages.css?v=20261216b">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <script src="js/deployment-config.js"></script>
 </head>
-<body>
-    <div class="background-shapes">
-        <div class="shape-1"></div>
-        <div class="shape-2"></div>
-    </div>
+<body class="gd-page gd-sheets">
+    <header class="gd-topbar">
+        <nav class="gd-topbar-inner" aria-label="Navegación principal">
+            <a class="gd-brand" href="interfaz_personalizada.html" data-gd-home aria-label="Inicio de GestDeVol">
+                <img src="aseets/icon-192.png" alt="" width="42" height="42">
+                <span>Gest<span class="gd-brand-accent">DeVol</span></span>
+            </a>
+            <div class="gd-topbar-actions">
+                <span id="gd-club-name" class="gd-club-name"></span>
+                <a class="gd-nav-button" href="interfaz_personalizada.html" data-gd-home>← Inicio</a>
+                <button id="logout-button" class="gd-nav-button" type="button">Cerrar sesión</button>
+            </div>
+        </nav>
+    </header>
+
 
     <div class="container">
-        <div class="header-section">
-            <div class="logo-badge">
-                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6z" stroke="#26a69a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-                    <path d="M14 2v6h6" stroke="#26a69a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-            </div>
-            <h1 class="title">📄 Hojas de Registro</h1>
+        <div class="header-section gd-page-heading">
+            <div class="gd-heading-context">Economía y documentos</div>
+            <h1 class="title">Hojas de gastos</h1>
         </div>
-        
+
         <!-- Sección de filtros para generación masiva -->
         <div class="filters-section">
-            <h3>📦 Generar PDFs en Lote (firma manual)</h3>
+            <h3>Generación en lote</h3>
             <div class="filter-group">
                 <div class="filter-item">
                     <label for="filter-user">👤 Usuario:</label>
@@ -61,7 +67,7 @@
                     </select>
                 </div>
             </div>
-            <button id="generate-batch-pdf-btn" class="button-batch">🎯 Generar PDFs Seleccionados</button>
+            <button id="generate-batch-pdf-btn" class="button-batch">Generar PDFs seleccionados (firma manual)</button>
             <div id="batch-status" class="batch-status"></div>
         </div>
 
@@ -69,7 +75,7 @@
 
         <!-- Sección individual (existente) -->
         <div class="individual-section">
-            <h3>📋 Generar PDF Individual</h3>
+            <h3>Generación individual</h3>
             <div class="select-group">
                 <div class="select-block">
                     <label for="user-select">👤 Selecciona un usuario:</label>
@@ -92,10 +98,10 @@
             </div>
         </div>
 
-        <button class="button-back" onclick="goBack()">← Volver</button>
+
     </div>
-    <script src="js/club-themes.js?v=20260718b"></script>
     <script src="js/auth-utils.js?v=20261216firmas"></script>
     <script src="js/hojas.js?v=20261216firmas"></script>
+    <script src="js/gestdevol-pages.js?v=20261216b"></script>
 </body>
 </html>

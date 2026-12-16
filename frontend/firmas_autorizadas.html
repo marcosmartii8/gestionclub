@@ -5,17 +5,29 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Firmas autorizadas - GestDeVol</title>
     <link rel="stylesheet" href="css/firmas_autorizadas.css?v=20261216">
+    <link rel="stylesheet" href="css/gestdevol-pages.css?v=20261216b">
     <script src="js/deployment-config.js"></script>
 </head>
-<body>
-    <main class="container firma-page">
-        <nav class="page-nav" aria-label="Navegación">
-            <button type="button" class="btn secondary" id="volver-button">← Volver</button>
-            <button type="button" class="btn logout" id="logout-button">Cerrar sesión</button>
+<body class="gd-page gd-signatures">
+    <header class="gd-topbar">
+        <nav class="gd-topbar-inner" aria-label="Navegación principal">
+            <a class="gd-brand" href="interfaz_personalizada.html" data-gd-home aria-label="Inicio de GestDeVol">
+                <img src="aseets/icon-192.png" alt="" width="42" height="42">
+                <span>Gest<span class="gd-brand-accent">DeVol</span></span>
+            </a>
+            <div class="gd-topbar-actions">
+                <span id="gd-club-name" class="gd-club-name"></span>
+                <button type="button" class="gd-nav-button" id="volver-button">← Inicio</button>
+                <button type="button" id="logout-button" class="gd-nav-button" data-gd-native-logout>Cerrar sesión</button>
+            </div>
         </nav>
-        <header class="page-header">
+    </header>
+    <main class="container firma-page">
+
+        <header class="page-header gd-page-heading">
+            <div class="gd-heading-context">Administración del club</div>
             <h1>Firmas autorizadas</h1>
-            <p id="club-name">Consultando el club…</p>
+            <p id="club-name" class="gd-heading-description">Consultando el club…</p>
         </header>
         <p id="firma-status" class="status" role="status" aria-live="polite">Consultando la autorización vigente…</p>
         <button type="button" id="actualizar-button" class="btn secondary" hidden>Actualizar información</button>
@@ -93,8 +105,8 @@
             </section>
         </div>
     </main>
-    <script src="js/club-themes.js"></script>
     <script src="js/auth-utils.js?v=20261216firmas"></script>
     <script src="js/firmas_autorizadas.js?v=20261216"></script>
+    <script src="js/gestdevol-pages.js?v=20261216b"></script>
 </body>
 </html>

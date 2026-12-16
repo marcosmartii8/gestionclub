@@ -5,11 +5,26 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Ver Gastos - GestDeVol</title>
     <link rel="stylesheet" href="css/ver_gastos.css">
+    <link rel="stylesheet" href="css/gestdevol-pages.css?v=20261216b">
     <script src="js/deployment-config.js"></script>
 </head>
-<body>
+<body class="gd-page gd-expenses">
+    <header class="gd-topbar">
+        <nav class="gd-topbar-inner" aria-label="Navegación principal">
+            <a class="gd-brand" href="interfaz_personalizada.html" data-gd-home aria-label="Inicio de GestDeVol">
+                <img src="aseets/icon-192.png" alt="" width="42" height="42">
+                <span>Gest<span class="gd-brand-accent">DeVol</span></span>
+            </a>
+            <div class="gd-topbar-actions">
+                <span id="gd-club-name" class="gd-club-name"></span>
+                <a class="gd-nav-button" href="interfaz_personalizada.html" data-gd-home>← Inicio</a>
+                <button id="logout-button" class="gd-nav-button" type="button">Cerrar sesión</button>
+            </div>
+        </nav>
+    </header>
     <div class="container">
-        <h1>Gastos Totales por Usuario y Formulario</h1>
+        <div class="gd-page-heading"><div class="gd-heading-context">Economía y documentos</div><h1>Gastos por usuario y formulario</h1>
+            <button class="export-button" onclick="exportarAExcel()">Exportar a Excel</button></div>
         <div class="filtros-container">
             <div>
                 <label for="filtro-usuario"><b>Filtrar por usuario:</b></label>
@@ -43,15 +58,12 @@
             </div>
         </div>
         <div id="gastos-table"></div>
-        <div class="buttons-container">
-            <button class="back-button" onclick="goBack()">Volver</button>
-            <button class="export-button" onclick="exportarAExcel()">📊 Exportar a Excel</button>
-        </div>
+
     </div>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/shim.min.js"></script>
-    <script src="js/club-themes.js"></script>
     <script src="js/auth-utils.js"></script>
     <script src="js/ver_gastos.js?v=20260722-1"></script>
+    <script src="js/gestdevol-pages.js?v=20261216b"></script>
 </body>
 </html>
