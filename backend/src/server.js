@@ -1,5 +1,6 @@
 import { prepararDatosFormularioRPC } from './formulario-rpc.js';
 import { registerFirmaRoutes, runFirmaCleanup } from './firmas.js';
+import { esEndpointPushPermitido, enviarPushSeguro, listarVoluntariosPushPendientes } from './push-seguro.js';
 import express from "express";
 import cors from "cors";
 import multer from "multer";
@@ -1720,9 +1721,7 @@ app.post('/api/push/subscribe', requireAuthenticated, async (req, res) => {
     const auth = subscription?.keys?.auth;
 
     if (
-      typeof endpoint !== 'string' ||
-      endpoint.length > 2048 ||
-      !endpoint.startsWith('https://') ||
+      !esEndpointPushPermitido(endpoint) ||
       typeof p256dh !== 'string' ||
       !/^[A-Za-z0-9_-]{80,120}$/.test(p256dh) ||
       typeof auth !== 'string' ||
@@ -1915,7 +1914,7 @@ app.post('/api/push/test', requireAuthenticated, async (req, res) => {
 
         for (const item of subscriptions) {
             try {
-                await webpush.sendNotification({
+                await enviarPushSeguro(webpush, {
                     endpoint: item.endpoint,
                     keys: {
                         p256dh: item.p256dh,
@@ -5937,41 +5936,7 @@ app.use((err, req, res, next) => {
 // ==========================================
 
 async function obtenerVoluntariosPendientes(year, month) {
-  const { data: usuarios, error: usersError } = await supabase
-    .from('users')
-    .select('username, club_code, role, active, left_at');
-  if (usersError) throw usersError;
-
-  const voluntariosActivos = (usuarios || []).filter(user =>
-  (user.role || '').toLowerCase().trim() === 'voluntario' &&
-  user.username &&
-  user.club_code &&
-  user.active !== false &&
-  !user.left_at
-);
-
-  if (voluntariosActivos.length === 0) {
-    return [];
-  }
-
-  const { data: formularios, error: formsError } = await supabase
-    .from('formularios')
-    .select('username, completado')
-    .eq('year', year)
-    .eq('month', month)
-    .in('username', [...new Set(voluntariosActivos.map(user => user.username))]);
-
-  if (formsError) throw formsError;
-
-  const completados = new Set(
-    (formularios || [])
-      .filter(form => form.completado === true)
-      .map(form => form.username)
-  );
-
-  return voluntariosActivos.filter(user =>
-    !completados.has(user.username)
-  );
+  return listarVoluntariosPushPendientes(supabase, year, month);
 }
 function crearMensajeRecordatorio(dia) {
   if (dia === 25) {
@@ -6013,7 +5978,7 @@ async function enviarPushRecordatorio(voluntario, dia) {
 
   for (const dispositivo of dispositivos || []) {
     try {
-      await webpush.sendNotification({
+      await enviarPushSeguro(webpush, {
         endpoint: dispositivo.endpoint,
         keys: {
           p256dh: dispositivo.p256dh,
@@ -6045,7 +6010,19 @@ async function enviarPushRecordatorio(voluntario, dia) {
 
   return resultado;
 }
-async function liquidacionSiguePendiente(username, year, month) {
+async function liquidacionSiguePendiente(username, clubCode, year, month) {
+  const { data: user, error: userError } = await supabase
+    .from('users')
+    .select('username')
+    .eq('username', username)
+    .eq('club_code', clubCode)
+    .eq('role', 'voluntario')
+    .eq('active', true)
+    .is('left_at', null)
+    .maybeSingle();
+  if (userError) throw userError;
+  if (!user || String(clubCode).toUpperCase() === 'SUPERADMIN') return false;
+
   const { data, error } = await supabase
     .from('formularios')
     .select('completado')
@@ -6102,9 +6079,7 @@ async function registrarResultadoRecordatorio(
     throw new Error('Web Push no está configurado');
   }
 
-  const todosPendientes = await obtenerVoluntariosPendientes(year, month);
-
-const pendientes = await obtenerVoluntariosPendientes(year, month);
+  const pendientes = await obtenerVoluntariosPendientes(year, month);
 
   console.log(
     `[Recordatorios] ${year}/${month + 1}, día ${dia}: ` +
@@ -6122,7 +6097,7 @@ const pendientes = await obtenerVoluntariosPendientes(year, month);
     try {
       // Comprobar que sigue pendiente.
       if (!await liquidacionSiguePendiente(
-        voluntario.username, year, month
+        voluntario.username, voluntario.club_code, year, month
       )) {
         resumen.omitidos++;
         continue;
@@ -6152,7 +6127,7 @@ const pendientes = await obtenerVoluntariosPendientes(year, month);
       }
             // Comprobar nuevamente antes de enviar.
       if (!await liquidacionSiguePendiente(
-        voluntario.username, year, month
+        voluntario.username, voluntario.club_code, year, month
       )) {
         await registrarResultadoRecordatorio(
           voluntario, year, month, dia, 'skipped'
