@@ -116,6 +116,7 @@
       'registro.html': true,
       'visualizar_formularios.html': true,
       'configuracion_economica.html': true,
+      'firmas_autorizadas.html': true,
       'hojas.html': true,
       'ver_gastos.html': true,
       'mi_perfil.html': true,
@@ -132,6 +133,7 @@
       'ver_usuarios.html': ['lider', 'administrador'],
       'visualizar_formularios.html': ['lider', 'administrador'],
       'configuracion_economica.html': ['lider'],
+      'firmas_autorizadas.html': ['lider'],
       'hojas.html': ['lider'],
       'ver_gastos.html': ['lider', 'administrador'],
       'generar_hoja.html': ['lider']
@@ -629,6 +631,10 @@
     if (requiredRoles && requiredRoles.length > 0) {
       var currentRole = getCurrentSessionRole();
       var hasAllowedRole = requiredRoles.indexOf(currentRole) >= 0;
+      if (getCurrentPageName() === 'firmas_autorizadas.html') {
+        var signatureClub = String(localStorage.getItem('clubCode') || '').trim();
+        hasAllowedRole = hasAllowedRole && !!signatureClub && signatureClub.toUpperCase() !== 'SUPERADMIN';
+      }
 
       if (!hasAllowedRole) {
         var username = getCurrentSessionUsername();

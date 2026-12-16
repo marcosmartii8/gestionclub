@@ -692,3 +692,26 @@ body {
     }
 }
 
+
+/* Descarga individual de PDF con autorización del presidente */
+.signed-pdf-actions[hidden] { display: none !important; }
+.signed-pdf-actions {
+    margin-top: 16px;
+    padding: 14px 16px;
+    border: 1px solid #b2d8ca;
+    border-radius: 12px;
+    background: #eaf5f0;
+    color: #173f36;
+}
+.button-signed { background: #004d40; margin-top: 0; max-width: 100%; }
+.button-signed:disabled, .button-generate:disabled {
+    opacity: .55; cursor: not-allowed; transform: none; box-shadow: none;
+}
+.signed-pdf-status {
+    color: #285346; margin: 10px 0 0; font-size: .9rem;
+    line-height: 1.5; overflow-wrap: anywhere;
+}
+.signed-pdf-status.error { color: #9b2020; }
+.signed-pdf-status.warning { color: #704600; }
+.signed-pdf-status.success { color: #1b5e20; }
+.signed-pdf-status:empty { display: none; }

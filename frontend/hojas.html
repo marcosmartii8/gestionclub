@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Hojas - GestDeVol</title>
-    <link rel="stylesheet" href="css/hojas.css?v=20260718b">
+    <link rel="stylesheet" href="css/hojas.css?v=20261216firmas">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <script src="js/deployment-config.js"></script>
@@ -28,7 +28,7 @@
         
         <!-- Sección de filtros para generación masiva -->
         <div class="filters-section">
-            <h3>📦 Generar PDFs en Lote</h3>
+            <h3>📦 Generar PDFs en Lote (firma manual)</h3>
             <div class="filter-group">
                 <div class="filter-item">
                     <label for="filter-user">👤 Usuario:</label>
@@ -85,13 +85,17 @@
                 </div>
             </div>
             <div id="form-details"></div>
-            <button id="generate-pdf-btn" class="button-generate" style="display:none;">📥 Generar PDF Individual</button>
+            <button id="generate-pdf-btn" class="button-generate" style="display:none;">📥 Generar PDF para firma manual</button>
+            <div id="signed-pdf-actions" class="signed-pdf-actions" hidden>
+                <button id="generate-signed-pdf-btn" class="button-generate button-signed" type="button" disabled>Descargar PDF con firma autorizada</button>
+                <p id="signed-pdf-status" class="signed-pdf-status" role="status" aria-live="polite"></p>
+            </div>
         </div>
 
         <button class="button-back" onclick="goBack()">← Volver</button>
     </div>
     <script src="js/club-themes.js?v=20260718b"></script>
-    <script src="js/auth-utils.js?v=20260718b"></script>
-    <script src="js/hojas.js?v=20261205b"></script>
+    <script src="js/auth-utils.js?v=20261216firmas"></script>
+    <script src="js/hojas.js?v=20261216firmas"></script>
 </body>
 </html>

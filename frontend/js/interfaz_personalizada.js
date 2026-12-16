@@ -69,6 +69,14 @@ if (userData) {
     'configuracion-economica-button'
 );
     const perfilButton = document.getElementById('perfil-button');
+    const firmasButton = document.getElementById('firmas-autorizadas-button');
+    const sessionClub = localStorage.getItem('clubCode') || '';
+    if (userData.role === 'lider' && localStorage.getItem('role') === 'lider' &&
+        localStorage.getItem('username') === username && sessionClub === userData.clubCode &&
+        sessionClub && sessionClub.toUpperCase() !== 'SUPERADMIN' && localStorage.getItem('accessToken')) {
+        firmasButton.style.display = 'inline-block';
+        firmasButton.onclick = () => { window.location.href = 'firmas_autorizadas.html'; };
+    }
 
     perfilButton.onclick = () => {
         window.location.href = `editar_perfil.html?nombre=${encodeURIComponent(username)}`;

@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Firmas autorizadas - GestDeVol</title>
+    <link rel="stylesheet" href="css/firmas_autorizadas.css?v=20261216">
+    <script src="js/deployment-config.js"></script>
+</head>
+<body>
+    <main class="container firma-page">
+        <nav class="page-nav" aria-label="Navegación">
+            <button type="button" class="btn secondary" id="volver-button">← Volver</button>
+            <button type="button" class="btn logout" id="logout-button">Cerrar sesión</button>
+        </nav>
+        <header class="page-header">
+            <h1>Firmas autorizadas</h1>
+            <p id="club-name">Consultando el club…</p>
+        </header>
+        <p id="firma-status" class="status" role="status" aria-live="polite">Consultando la autorización vigente…</p>
+        <button type="button" id="actualizar-button" class="btn secondary" hidden>Actualizar información</button>
+
+        <div id="administracion-firmas" hidden>
+            <div class="firma-grid">
+                <section class="firma-card" aria-labelledby="vigente-heading">
+                    <div class="card-heading">
+                        <h2 id="vigente-heading">Firma vigente</h2>
+                        <span id="firma-badge" class="state"></span>
+                    </div>
+                    <p id="firma-empty">No hay una firma autorizada.</p>
+                    <dl id="firma-details" class="details" hidden>
+                        <div><dt>Presidente</dt><dd id="firma-president"></dd></div>
+                        <div><dt>Autorizada el</dt><dd id="firma-date"></dd></div>
+                        <div><dt>Registrada por</dt><dd id="firma-actor"></dd></div>
+                        <div><dt>Uso autorizado</dt><dd id="firma-usage"></dd></div>
+                        <div><dt>Imagen</dt><dd id="firma-image"></dd></div>
+                    </dl>
+                    <p class="muted" id="firma-private" hidden>Por seguridad, la imagen registrada no se descarga por separado. Se incorpora al PDF desde el servidor.</p>
+                    <button id="revocar-abrir" type="button" class="btn danger" hidden>Revocar firma</button>
+                    <form id="revocar-form" class="revoke-form" hidden>
+                        <label for="revocar-motivo">Motivo de revocación</label>
+                        <textarea id="revocar-motivo" maxlength="1000" rows="3" required placeholder="Indica por qué se retira la autorización"></textarea>
+                        <p class="muted">Desde la revocación, no podrá utilizarse esta firma en nuevos documentos. El historial se conservará.</p>
+                        <div class="actions">
+                            <button type="button" class="btn secondary" id="revocar-cancelar">Cancelar</button>
+                            <button type="submit" class="btn danger" id="revocar-confirmar">Confirmar revocación</button>
+                        </div>
+                    </form>
+                </section>
+
+                <section class="firma-card" aria-labelledby="registrar-heading">
+                    <h2 id="registrar-heading">Registrar firma</h2>
+                    <p id="president-help" class="muted">Presidente del club: <strong id="president-current"></strong></p>
+                    <p id="president-blocked" class="notice warning" hidden>El club debe tener el nombre y el DNI del presidente registrados antes de autorizar una firma.</p>
+                    <p id="replace-notice" class="notice warning" hidden>Al autorizar la nueva imagen, se revocará la firma vigente y quedará pendiente de eliminación segura.</p>
+                    <form id="firma-form">
+                        <label for="firma-file">Imagen de la firma (PNG o JPEG, máximo 2 MB)</label>
+                        <input id="firma-file" type="file" accept="image/png,image/jpeg" required>
+                        <div id="preview-box" class="preview-box" hidden>
+                            <img id="firma-preview" alt="Vista previa de la imagen seleccionada">
+                        </div>
+                        <label for="firma-evidence">Referencia de la autorización del presidente</label>
+                        <textarea id="firma-evidence" rows="3" maxlength="2000" required placeholder="Indica cómo y cuándo consta la autorización expresa del presidente."></textarea>
+                        <label class="consent" for="firma-consent">
+                            <input id="firma-consent" type="checkbox" required>
+                            <span>Confirmo que cuento con la autorización expresa del presidente para incorporar esta imagen a las hojas de gastos del club.</span>
+                        </label>
+                        <p class="muted">La autorización para acuerdos de voluntariado permanece desactivada hasta su revisión jurídica.</p>
+                        <div class="actions">
+                            <button type="button" class="btn secondary" id="firma-cancelar">Limpiar selección</button>
+                            <button type="submit" class="btn primary" id="firma-submit" disabled>Autorizar firma</button>
+                        </div>
+                    </form>
+                </section>
+            </div>
+
+            <section class="firma-card history-card" aria-labelledby="historial-heading">
+                <div class="card-heading">
+                    <h2 id="historial-heading">Historial de autorizaciones</h2>
+                    <span id="historial-page" class="muted"></span>
+                </div>
+                <p id="historial-status" class="muted" role="status"></p>
+                <div class="table-wrap">
+                    <table>
+                        <thead><tr><th scope="col">Presidente</th><th scope="col">Autorización</th><th scope="col">Registrada por</th><th scope="col">Estado</th><th scope="col">Revocación</th></tr></thead>
+                        <tbody id="historial-body"></tbody>
+                    </table>
+                </div>
+                <div class="actions pagination">
+                    <button type="button" class="btn secondary" id="historial-anterior" disabled>Anterior</button>
+                    <button type="button" class="btn secondary" id="historial-siguiente" disabled>Siguiente</button>
+                </div>
+            </section>
+        </div>
+    </main>
+    <script src="js/club-themes.js"></script>
+    <script src="js/auth-utils.js?v=20261216firmas"></script>
+    <script src="js/firmas_autorizadas.js?v=20261216"></script>
+</body>
+</html>

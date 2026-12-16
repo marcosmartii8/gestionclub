@@ -1,6 +1,6 @@
  function goBack() {
             const params = new URLSearchParams(window.location.search);
-            const username = params.get('nombre');
+            const username = localStorage.getItem('username') || params.get('nombre');
             window.location.href = `interfaz_personalizada.html?nombre=${encodeURIComponent(username)}`;
         }
 
@@ -118,7 +118,7 @@
 
         // Obtener usuario en sesión y su código de club
         const params = new URLSearchParams(window.location.search);
-        const sessionUsername = params.get('nombre');
+        const sessionUsername = localStorage.getItem('username') || params.get('nombre');
         const sessionUserData = JSON.parse(localStorage.getItem(sessionUsername)) || {};
 
         function getSessionClubCode() {
@@ -158,7 +158,7 @@
         }
 
         // Map: username -> array de { year, month, formData }
-        let userFormsMap = {};
+        let userFormsMap = Object.create(null);
         const clubPresidentCache = {};
 
         async function getClubPresident(clubCode) {
@@ -196,9 +196,10 @@
                 const response = await fetch('/api/formularios', {
                     headers: getAuthHeaders()
                 });
+                if (!response.ok) throw new Error('No se pudieron cargar los formularios');
                 const formularios = await response.json();
                 
-                userFormsMap = {};
+                userFormsMap = Object.create(null);
                 
                 // Filtrar formularios del mismo club y agrupar por usuario
                 for (const formData of formularios) {
@@ -227,7 +228,130 @@
             }
         }
 
+        // La descarga firmada siempre la genera y autoriza el servidor.
+        const signedActions = document.getElementById('signed-pdf-actions');
+        const signedButton = document.getElementById('generate-signed-pdf-btn');
+        const signedStatus = document.getElementById('signed-pdf-status');
+        let selectionVersion = 0;
+        let signedSelection = null;
+        let signedBusy = false;
+
+        function isOrdinaryLeader() {
+            const code = localStorage.getItem('clubCode') || '';
+            return localStorage.getItem('role') === 'lider' &&
+                localStorage.getItem('username') === sessionUsername &&
+                !!localStorage.getItem('accessToken') && !!code &&
+                code.toUpperCase() !== 'SUPERADMIN';
+        }
+
+        function setSignedStatus(message, type = '') {
+            signedStatus.textContent = message;
+            signedStatus.className = 'signed-pdf-status' + (type ? ' ' + type : '');
+        }
+
+        function resetSignedSelection() {
+            selectionVersion++;
+            signedSelection = null;
+            signedActions.hidden = true;
+            signedButton.disabled = true;
+            setSignedStatus('');
+        }
+
+        function showSignedSelection(formData, version) {
+            const id = Number(formData.id);
+            if (!isOrdinaryLeader() || !Number.isSafeInteger(id) || id <= 0 ||
+                formData.clubCode !== localStorage.getItem('clubCode')) return;
+            signedSelection = { id, version, completed: formData.completed === true || formData.completado === true };
+            signedActions.hidden = false;
+            signedButton.disabled = signedBusy || !signedSelection.completed;
+            if (!signedSelection.completed) {
+                setSignedStatus('Este formulario no está completado. Puedes generar la hoja para firma manual.', 'warning');
+            } else {
+                setSignedStatus('El servidor comprobará la firma vigente y si todas las correcciones han sido revisadas.');
+            }
+        }
+
+        signedButton.addEventListener('click', async () => {
+            if (signedBusy || !signedSelection || !signedSelection.completed || !isOrdinaryLeader()) return;
+            const selected = signedSelection;
+            const token = localStorage.getItem('accessToken');
+            const clubCode = localStorage.getItem('clubCode');
+            const stillSelected = () => signedSelection === selected && selected.version === selectionVersion &&
+                isOrdinaryLeader() && localStorage.getItem('accessToken') === token && localStorage.getItem('clubCode') === clubCode;
+            signedBusy = true;
+            signedButton.disabled = true;
+            userSelect.disabled = true;
+            formSelect.disabled = true;
+            generatePdfBtn.disabled = true;
+            setSignedStatus('Comprobando la autorización y generando el PDF…');
+            try {
+                const response = await fetch('/api/formularios/' + selected.id + '/hoja-gastos-firmada', {
+                    headers: getAuthHeaders(), cache: 'no-store'
+                });
+                if (!stillSelected()) return;
+                if (response.status === 401) {
+                    window.AuthUtils.handleAuthFailure(response);
+                    return;
+                }
+                if (!response.ok) {
+                    const error = await response.json().catch(() => ({}));
+                    if (!stillSelected()) return;
+                    if (response.status === 409 && error.code === 'FIRMA_MANUAL_REQUERIDA') {
+                        setSignedStatus('No se cumplen las condiciones de firma automática. Utiliza el botón de PDF para firma manual o revisa el formulario y la firma vigente.', 'warning');
+                    } else if (response.status === 403) {
+                        setSignedStatus('No tienes autorización para generar esta hoja firmada.', 'error');
+                    } else {
+                        setSignedStatus(error.message || 'No se pudo generar el PDF firmado. Actualiza la información e inténtalo de nuevo.', 'error');
+                    }
+                    return;
+                }
+                const blob = await response.blob();
+                if (blob.type !== 'application/pdf' || !blob.size || await blob.slice(0, 5).text() !== '%PDF-') {
+                    throw new Error('La respuesta del servidor no es un PDF válido.');
+                }
+                if (!stillSelected()) return;
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = 'hoja_gastos_firmada_' + selected.id + '.pdf';
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 30000);
+                setSignedStatus('PDF con firma autorizada descargado. El solicitante debe firmarlo manualmente.', 'success');
+            } catch (error) {
+                if (stillSelected()) setSignedStatus(error.message || 'Error al descargar la hoja firmada.', 'error');
+            } finally {
+                signedBusy = false;
+                userSelect.disabled = false;
+                formSelect.disabled = false;
+                generatePdfBtn.disabled = false;
+                signedButton.disabled = !signedSelection || !signedSelection.completed || !isOrdinaryLeader();
+            }
+        });
+
+        window.addEventListener('storage', () => {
+            if (!isOrdinaryLeader()) resetSignedSelection();
+        });
+
+        // Escapar la vista de detalles: los datos de usuario y formulario no son HTML.
+        function escapeDetail(value) {
+            return String(value ?? '').replace(/[&<>"']/g, char => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            })[char]);
+        }
+
+        function safeTicketLink(value, label) {
+            if (!value) return '';
+            try {
+                const url = new URL(String(value), window.location.href);
+                if (!['https:', 'http:'].includes(url.protocol)) return '';
+                return '<a href="' + escapeDetail(url.href) + '" target="_blank" rel="noopener noreferrer" style="color:#26a69a;">' + label + '</a><br>';
+            } catch (_) { return ''; }
+        }
+
         userSelect.addEventListener('change', function() {
+            resetSignedSelection();
             formSelect.innerHTML = '<option value="">-- Selecciona formulario --</option>';
             formDetails.innerHTML = '';
             generatePdfBtn.style.display = 'none';
@@ -246,19 +370,23 @@
         });
 
         formSelect.addEventListener('change', async function() {
+            resetSignedSelection();
+            const currentVersion = selectionVersion;
             formDetails.innerHTML = '';
             generatePdfBtn.style.display = 'none';
             if (this.value !== '') {
                 const username = userSelect.value;
                 const formIndex = parseInt(this.value);
-                const selectedForm = userFormsMap[username][formIndex];
+                const selectedForm = userFormsMap[username]?.[formIndex];
+                if (!selectedForm) return;
                 const formData = selectedForm.formData;
                 
                 try {
                     // Obtener datos del usuario desde la API
-                    const userResponse = await fetch(`/api/users/${username}`, {
+                    const userResponse = await fetch(`/api/users/${encodeURIComponent(username)}`, {
                         headers: getAuthHeaders()
                     });
+                    if (!userResponse.ok) throw new Error('No se pudieron cargar los datos del usuario');
                     const userData = userResponse.ok ? await userResponse.json() : {};
                     const residenceAddress = (formData.residenceAddress ?? formData.direccionResidencia ?? userData.address) || '';
                     const residenceKmRaw = formData.residenceKm ?? formData.kmResidencia ?? userData.km;
@@ -274,69 +402,72 @@
                     const president = await getClubPresident(userData.clubCode);
 
                     if (president.name) {
-                        presidenteHtml += `<p><strong>Presidente:</strong> ${president.name}</p>`;
+                        presidenteHtml += `<p><strong>Presidente:</strong> ${escapeDetail(president.name)}</p>`;
                     }
 
                     if (president.dni) {
-                        presidenteHtml += `<p><strong>DNI Presidente:</strong> ${president.dni}</p>`;
+                        presidenteHtml += `<p><strong>DNI Presidente:</strong> ${escapeDetail(president.dni)}</p>`;
                     }
                 } catch (error) {
                     presidenteHtml = '';
                 }
+                if (selectionVersion !== currentVersion) return;
                 formDetails.innerHTML = `
                     <h3>Datos del Usuario</h3>
                     <div style="display: flex; flex-wrap: wrap; gap: 30px;">
                         <div style="flex:1; min-width:220px;">
-                            <p><strong>Nombre de Usuario:</strong> ${userData.username || ''}</p>
-                            <p><strong>Nombre Completo:</strong> ${userData.fullName || ''}</p>
-                            <p><strong>Correo Electrónico:</strong> ${userData.email || ''}</p>
+                            <p><strong>Nombre de Usuario:</strong> ${escapeDetail(userData.username || '')}</p>
+                            <p><strong>Nombre Completo:</strong> ${escapeDetail(userData.fullName || '')}</p>
+                            <p><strong>Correo Electrónico:</strong> ${escapeDetail(userData.email || '')}</p>
                         </div>
                         <div style="flex:1; min-width:220px;">
-                            <p><strong>DNI:</strong> ${userData.dni || ''}</p>
-                            <p><strong>Dirección:</strong> ${residenceAddress}</p>
-                            <p><strong>Kilómetros:</strong> ${residenceKm}</p>
+                            <p><strong>DNI:</strong> ${escapeDetail(userData.dni || '')}</p>
+                            <p><strong>Dirección:</strong> ${escapeDetail(residenceAddress)}</p>
+                            <p><strong>Kilómetros:</strong> ${escapeDetail(residenceKm)}</p>
                         </div>
                     </div>
                     <h3>Datos del Formulario</h3>
                     <table class="form-table">
-                        <tr><th>Año</th><td>${year || ''}</td></tr>
+                        <tr><th>Año</th><td>${escapeDetail(year || '')}</td></tr>
                         <tr><th>Mes</th><td>${
                             (typeof month !== 'undefined' && month !== '') 
                                 ? new Date(0, month).toLocaleString('es-ES', { month: 'long' }) 
                                 : ''
                         }</td></tr>
-                        <tr><th>Asistencia entrenamientos y partidos</th><td>${formData.trainingAttendance || ''}</td></tr>
-                        <tr><th>Desplazamientos fuera del club</th><td>${formData.matches?.length || 0}</td></tr>
+                        <tr><th>Asistencia entrenamientos y partidos</th><td>${escapeDetail(formData.trainingAttendance || '')}</td></tr>
+                        <tr><th>Desplazamientos fuera del club</th><td>${escapeDetail(formData.matches?.length || 0)}</td></tr>
                         <tr><th>Detalles de partidos</th><td>
                             <ul style="text-align:left; margin:0; padding-left:18px;">
-                                ${(formData.matches || []).map(match => `<li>Fecha: <b>${match.date}</b>, Localidad: <b>${match.locality}</b>, Equipo: <b>${match.place}</b>, Km: <b>${match.km}</b></li>`).join('')}
+                                ${(formData.matches || []).map(match => `<li>Fecha: <b>${escapeDetail(match.date)}</b>, Localidad: <b>${escapeDetail(match.locality)}</b>, Equipo: <b>${escapeDetail(match.place)}</b>, Km: <b>${escapeDetail(match.km)}</b></li>`).join('')}
                             </ul>
                         </td></tr>
-                        <tr><th>Gasto Transporte</th><td>${formData.transportExpenses?.length || 0}</td></tr>
+                        <tr><th>Gasto Transporte</th><td>${escapeDetail(formData.transportExpenses?.length || 0)}</td></tr>
                         <tr><th>Detalles Gasto Transporte</th><td>
                             <ul style="text-align:left; margin:0; padding-left:18px;">
-                                ${(formData.transportExpenses || []).map(exp => `<li>Fecha: <b>${exp.date}</b>, Importe: <b>${exp.amount}</b></li>`).join('')}
+                                ${(formData.transportExpenses || []).map(exp => `<li>Fecha: <b>${escapeDetail(exp.date)}</b>, Importe: <b>${escapeDetail(exp.amount)}</b></li>`).join('')}
                             </ul>
                         </td></tr>
-                        <tr><th>Gasto en Dietas</th><td>${formData.dietExpenses?.length || 0}</td></tr>
+                        <tr><th>Gasto en Dietas</th><td>${escapeDetail(formData.dietExpenses?.length || 0)}</td></tr>
                         <tr><th>Detalles Gasto en Dietas</th><td>
                             <ul style="text-align:left; margin:0; padding-left:18px;">
-                                ${(formData.dietExpenses || []).map(exp => `<li>Fecha: <b>${exp.date}</b>, Importe: <b>${exp.amount}</b></li>`).join('')}
+                                ${(formData.dietExpenses || []).map(exp => `<li>Fecha: <b>${escapeDetail(exp.date)}</b>, Importe: <b>${escapeDetail(exp.amount)}</b></li>`).join('')}
                             </ul>
                         </td></tr>
-                        <tr><th>Semanas en el mes</th><td>${formData.weeksInMonth || ''}</td></tr>
+                        <tr><th>Semanas en el mes</th><td>${escapeDetail(formData.weeksInMonth || '')}</td></tr>
                         <tr>
                             <th>Tickets</th>
                             <td>
-                                ${formData.transportTicket ? `<a href="${formData.transportTicket}" target="_blank" style="color:#26a69a;">Ticket Transporte</a><br>` : ''}
-                                ${formData.dietTicket ? `<a href="${formData.dietTicket}" target="_blank" style="color:#26a69a;">Ticket Dietas</a>` : 'No disponible'}
+                                ${safeTicketLink(formData.transportTicket, 'Ticket Transporte')}
+                                ${safeTicketLink(formData.dietTicket, 'Ticket Dietas') || 'No disponible'}
                             </td>
                         </tr>
                     </table>
                     <div id="presidente-details">${presidenteHtml}</div>
                 `;
                 generatePdfBtn.style.display = '';
+                showSignedSelection(formData, currentVersion);
                 } catch (error) {
+                    if (selectionVersion !== currentVersion) return;
                     console.error('Error cargando datos:', error);
                     alert('Error al cargar los datos del formulario');
                 }
