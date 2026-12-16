@@ -529,7 +529,7 @@ async function abrirJustificanteSeguro(categoria, gastoId) {
 const asistencia = formData.asistencia ?? formData.trainingAttendance ?? 0;
 const semanas = formData.semanas ?? formData.weeksInMonth ?? 0;
 
-const nombreMes = new Date(2000, Number(month) - 1, 1)
+const nombreMes = new Date(2000, Number(month), 1)
     .toLocaleString('es-ES', { month: 'long' });
 
 const resumen = modal.querySelector('#resumen-revision-liquidacion');
