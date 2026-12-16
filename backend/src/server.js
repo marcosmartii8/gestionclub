@@ -1,4 +1,5 @@
-﻿import { prepararDatosFormularioRPC } from './formulario-rpc.js';
+import { prepararDatosFormularioRPC } from './formulario-rpc.js';
+import { registerFirmaRoutes, runFirmaCleanup } from './firmas.js';
 import express from "express";
 import cors from "cors";
 import multer from "multer";
@@ -6214,6 +6215,21 @@ async function marcarRecordatoriosInterrumpidos() {
 
   return data?.length || 0;
 }
+// Rutas de firmas autorizadas: gestion exclusiva del lider del club.
+registerFirmaRoutes(app, { supabase, requireAuthenticated, logSafeError });
+
+// Limpieza de firmas revocadas y subidas huerfanas mediante Storage API.
+if (process.env.ENABLE_SIGNATURE_CLEANUP === 'true') {
+  cron.schedule('30 * * * *', async () => {
+    try {
+      await runFirmaCleanup(supabase);
+    } catch (error) {
+      logSafeError('[Firmas] Error en limpieza programada:', error);
+    }
+  }, { timezone: 'Europe/Madrid', noOverlap: true });
+  console.log('[Firmas] Programador de limpieza activado');
+}
+
 // Recordatorios automáticos: días 25 y 28 a las 10:00 (España).
 // Desactivados hasta completar las pruebas.
 if (process.env.ENABLE_PUSH_REMINDERS === 'true') {
