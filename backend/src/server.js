@@ -49,6 +49,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+
+// Railway termina el trafico HTTPS en su proxy HTTP; solo se confia en el salto inmediato.
+// Mantener la confianza desactivada en local y si se configura un proxy TCP publico.
+if (process.env.RAILWAY_SERVICE_ID && !process.env.RAILWAY_TCP_PROXY_DOMAIN) {
+    app.set('trust proxy', 1);
+    console.log('[Login] Proxy HTTP de Railway configurado (1 salto)');
+}
 // ==========================================
 // PROTECCIÓN CONTRA FUERZA BRUTA EN LOGIN
 // ==========================================
