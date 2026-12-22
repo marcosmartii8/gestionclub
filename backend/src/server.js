@@ -1,4 +1,5 @@
 import { prepararDatosFormularioRPC } from './formulario-rpc.js';
+import { ACUERDO_VERSION, puedeValidarAcuerdo, obtenerValidacionAcuerdo, registerAcuerdoValidacionRoutes } from './acuerdo-validacion.js';
 import { registerFirmaRoutes, runFirmaCleanup } from './firmas.js';
 import { esEndpointPushPermitido, enviarPushSeguro, listarVoluntariosPushPendientes } from './push-seguro.js';
 import express from "express";
@@ -2102,19 +2103,23 @@ app.get('/api/users/:username', requireAuthenticated, requireSelfOrRole('usernam
   }
 });
 
+registerAcuerdoValidacionRoutes({ app, supabase, requireRole, logSafeError });
+
 app.get('/api/users/:username/acuerdo', requireRole(['lider']), async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   try {
     const requester = req.requester || getRequesterIdentity(req);
 
-    if (isSuperadmin(requester)) {
+    if (!puedeValidarAcuerdo(requester)) {
       return res.status(403).json({
         message: 'El acuerdo se descarga exclusivamente desde el club del líder'
       });
     }
 
-    if (process.env.NODE_ENV === 'production') {
-      return res.status(451).json({
-        message: 'La quinta cláusula está pendiente de revisión jurídica'
+    // Evita que una versión antigua del frontend genere un PDF con otro modelo.
+    if (req.query.version !== ACUERDO_VERSION) {
+      return res.status(409).json({
+        message: 'El modelo de acuerdo ha cambiado. Actualiza la página (Ctrl+F5).'
       });
     }
 
@@ -2156,6 +2161,14 @@ app.get('/api/users/:username/acuerdo', requireRole(['lider']), async (req, res)
       return res.status(404).json({ message: 'Club no encontrado' });
     }
 
+    // La autorización se comprueba en el servidor, justo antes de entregar los datos.
+    const validacion = await obtenerValidacionAcuerdo(supabase, requester);
+    if (!validacion.validado) {
+      return res.status(403).json({
+        message: 'El líder debe validar el acuerdo de voluntariado desde su perfil antes de descargarlo.'
+      });
+    }
+
     const missing = [];
     if (!club.legal_name?.trim()) missing.push('Nombre legal del club');
     if (!club.registered_address?.trim()) missing.push('Domicilio social del club');
@@ -2173,6 +2186,7 @@ app.get('/api/users/:username/acuerdo', requireRole(['lider']), async (req, res)
     if (!user.postal_code?.trim()) missing.push('Código postal del voluntario');
 
     return res.json({
+      acuerdoVersion: ACUERDO_VERSION,
       user: {
         username: user.username,
         fullName: user.full_name || '',

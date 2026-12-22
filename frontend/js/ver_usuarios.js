@@ -510,11 +510,12 @@ function redirectToPersonalizedInterface() {
     }
 }
     async function descargarAcuerdo(encodedKey) {
+        const version = '2026-12-22-v1';
         const username = decodeURIComponent(encodedKey);
         try {
             const response = await fetch(
-                `/api/users/${encodeURIComponent(username)}/acuerdo`,
-                { headers: getAuthHeaders() }
+                `/api/users/${encodeURIComponent(username)}/acuerdo?version=${encodeURIComponent(version)}`,
+                { headers: getAuthHeaders(), cache: 'no-store' }
             );
             const data = await response.json().catch(() => ({}));
 
@@ -523,6 +524,10 @@ function redirectToPersonalizedInterface() {
                     data.message ||
                     'No se pudo preparar el acuerdo'
                 );
+            }
+
+            if (data.acuerdoVersion !== version) {
+                throw new Error('El modelo de acuerdo ha cambiado. Actualiza la página (Ctrl+F5).');
             }
 
             if (Array.isArray(data.missing) && data.missing.length > 0) {
@@ -552,19 +557,14 @@ function redirectToPersonalizedInterface() {
 
             doc.setProperties({
                 title: 'Acuerdo de compromiso de voluntariado',
-                subject: 'Borrador pendiente de revisión jurídica',
+                subject: 'Modelo de acuerdo de voluntariado - ' + version,
                 author: data.club.legalName
             });
 
             const drawPageHeader = () => {
-                doc.setTextColor(190, 0, 0);
+                doc.setTextColor(100, 100, 100);
                 doc.setFontSize(8);
-                doc.text(
-                    'BORRADOR - PENDIENTE DE REVISION JURIDICA',
-                    pageWidth / 2,
-                    12,
-                    { align: 'center' }
-                );
+                doc.text('Modelo ' + version, pageWidth / 2, 12, { align: 'center' });
                 doc.setTextColor(20, 20, 20);
                 doc.setFont('helvetica', 'bold');
                 doc.setFontSize(fontSize);
@@ -673,13 +673,15 @@ function redirectToPersonalizedInterface() {
                 'El presente compromiso finalizará el 30 de junio de ________. El compromiso permanecerá hasta que se incurra en las causas estatutarias o reglamentarias para la pérdida de esta condición o cuando el voluntario/a decida rescindirlo, para lo cual deberá comunicar a la otra parte su decisión de forma escrita y expresa. Cualquiera de las partes puede dejar sin efecto este acuerdo notificándolo con una antelación de quince días.'
             );
 
-            addParagraph('Quinto. Tratamiento informático de los datos personales.', { bold: true, after: 1 });
+            addParagraph('Quinto. Protección de datos personales.', { bold: true, after: 1 });
             addParagraph(
-                'CLÁUSULA PENDIENTE DE REVISIÓN JURÍDICA.',
-                { bold: true, after: 1, color: [190, 0, 0] }
+                'De conformidad con el Reglamento (UE) 2016/679 y la Ley Orgánica 3/2018, los datos personales del voluntario/a serán tratados por la entidad identificada en este acuerdo para gestionar la relación de voluntariado, sus gastos y las obligaciones legales correspondientes.'
             );
             addParagraph(
-                'En cumplimiento de lo dispuesto en la Ley Orgánica de 15/1999 de Protección de Datos de Carácter personal. Queda informado que sus datos personales junto con los obtenidos durante la vigencia de la colaboración pueden ser tratados informatizadamente y podrán ser cedidos a terceros por causas relacionadas con el correcto funcionamiento de las acciones de voluntariado que se desarrollan. Así mismo y de conformidad con dicha Ley, en cualquier momento puede ejercitar los derechos de acceso, rectificación, cancelación y oposición, previstos en la Ley, dirigiendo un escrito a la entidad.'
+                'El voluntario/a podrá ejercer sus derechos de acceso, rectificación, supresión, oposición, limitación y portabilidad, cuando procedan, mediante escrito dirigido al domicilio social de la entidad, así como presentar una reclamación ante la Agencia Española de Protección de Datos.'
+            );
+            addParagraph(
+                'La información adicional estará disponible en la política de privacidad o anexo informativo de la entidad.'
             );
 
             addParagraph('Y en prueba de conformidad, firma el presente documento en,', { after: 2 });

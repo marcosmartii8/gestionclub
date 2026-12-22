@@ -100,6 +100,7 @@ try {
                 document.getElementById('club-signature-city').value = club.signature_city || '';
                 document.getElementById('club-president').value = club.nom_presidente || '';
                 document.getElementById('club-president-dni').value = club.dni_presidente || '';
+                iniciarValidacionAcuerdo(clubSection);
 
                 document.getElementById('save-club-institutional-btn').onclick = async function() {
                     const saveClubButton = this;
@@ -139,6 +140,109 @@ try {
         } catch (error) {
             console.error('Error cargando datos institucionales:', error);
         }
+    }
+
+    // Validación del modelo por el club, independiente del formulario de datos personales.
+    function iniciarValidacionAcuerdo(seccionClub) {
+        const version = '2026-12-22-v1';
+        const seccion = document.createElement('section');
+        seccion.id = 'validacion-acuerdo-section';
+        seccion.className = 'profile-section';
+        seccion.setAttribute('aria-labelledby', 'validacion-acuerdo-title');
+        seccion.innerHTML = `
+            <div class="section-heading">
+                <div>
+                    <h2 id="validacion-acuerdo-title">Acuerdo de voluntariado</h2>
+                    <p>Revisa el modelo antes de autorizar su descarga para los voluntarios del club.</p>
+                </div>
+            </div>
+            <p><a href="acuerdo_voluntariado_modelo.html" target="_blank" rel="noopener noreferrer">Consultar el modelo de acuerdo</a></p>
+            <label style="display:flex;align-items:flex-start;gap:12px;cursor:pointer;margin:16px 0;">
+                <input type="checkbox" id="validar-acuerdo-club" disabled
+                    style="width:20px;height:20px;flex:0 0 20px;margin-top:3px;"
+                    aria-describedby="validacion-acuerdo-nota validacion-acuerdo-estado">
+                <span>Confirmo que el club ha revisado el modelo de acuerdo y facilita al voluntario la información adicional de protección de datos.</span>
+            </label>
+            <p id="validacion-acuerdo-nota" style="font-size:0.9em;">La confirmación es responsabilidad del club y no constituye una certificación jurídica de GestDeVol. Puedes desmarcarla para impedir nuevas descargas.</p>
+            <p id="validacion-acuerdo-estado" role="status" aria-live="polite">Comprobando validación...</p>
+            <button type="button" class="button-save" id="reintentar-validacion-acuerdo" hidden>Volver a comprobar</button>`;
+        seccionClub.insertAdjacentElement('afterend', seccion);
+
+        const casilla = seccion.querySelector('#validar-acuerdo-club');
+        const estado = seccion.querySelector('#validacion-acuerdo-estado');
+        const reintentar = seccion.querySelector('#reintentar-validacion-acuerdo');
+        let confirmado = null;
+        let pendiente = false;
+
+        function mostrar(data) {
+            if (data.version !== version || typeof data.validado !== 'boolean') {
+                throw new Error('El modelo ha cambiado. Recarga la página.');
+            }
+            confirmado = data.validado;
+            casilla.checked = confirmado;
+            const fecha = data.registradoAt ? new Date(data.registradoAt).toLocaleString('es-ES') : '';
+            estado.textContent = confirmado
+                ? 'Validado: descarga permitida.' + (fecha ? ' Confirmación: ' + fecha : '')
+                : 'No validado: descarga bloqueada.';
+            casilla.disabled = false;
+            reintentar.hidden = true;
+        }
+
+        async function consultar() {
+            if (pendiente) return;
+            pendiente = true;
+            casilla.disabled = true;
+            reintentar.hidden = true;
+            try {
+                const respuesta = await fetch('/api/acuerdo-voluntariado/validacion', {
+                    headers: getAuthHeaders(), cache: 'no-store'
+                });
+                const data = await respuesta.json().catch(() => ({}));
+                if (!respuesta.ok) throw new Error(data.message || 'No se pudo consultar la validación.');
+                mostrar(data);
+            } catch (error) {
+                confirmado = null;
+                casilla.checked = false;
+                casilla.disabled = true;
+                estado.textContent = 'No se ha podido confirmar el estado. ' + error.message;
+                reintentar.hidden = false;
+            } finally {
+                pendiente = false;
+            }
+        }
+
+        reintentar.onclick = consultar;
+        casilla.addEventListener('change', async () => {
+            if (pendiente || confirmado === null) return;
+            const nuevo = casilla.checked;
+            if (nuevo === confirmado) return;
+            pendiente = true;
+            casilla.checked = confirmado;
+            casilla.disabled = true;
+            estado.textContent = 'Guardando confirmación...';
+            try {
+                const respuesta = await fetch('/api/acuerdo-voluntariado/validacion', {
+                    method: 'PATCH',
+                    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                    body: JSON.stringify({ version, validado: nuevo }),
+                    cache: 'no-store'
+                });
+                const data = await respuesta.json().catch(() => ({}));
+                if (!respuesta.ok) throw new Error(data.message || 'No se pudo guardar la confirmación.');
+                mostrar(data);
+            } catch (error) {
+                // El cambio puede haberse guardado aunque se pierda la respuesta.
+                // No afirmar un estado que no ha sido confirmado por el servidor.
+                confirmado = null;
+                casilla.checked = false;
+                casilla.disabled = true;
+                estado.textContent = 'No se ha podido confirmar el guardado. ' + error.message;
+                reintentar.hidden = false;
+            } finally {
+                pendiente = false;
+            }
+        });
+        consultar();
     }
 
     saveButton.onclick = async function() {
